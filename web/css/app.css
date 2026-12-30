@@ -72,6 +72,9 @@ nav button svg{transition:transform .3s var(--spring)}
 nav button[aria-current]{color:var(--blue);font-weight:800}nav button[aria-current]:not(.plus) svg{transform:translateY(-2px) scale(1.12)}
 nav .plus,nav .plus[aria-current]{width:62px;height:62px;border-radius:50%;background:var(--or);color:#2b1400;justify-self:center;margin-top:-26px;border:4px solid #fff;box-sizing:content-box}
 nav .plus[aria-current] svg{transform:rotate(90deg)}
+/* المعروض نسخة محفوظة */
+#net{display:flex;align-items:center;gap:12px;width:100%;max-width:620px;margin:0 auto 12px;min-height:44px;padding:6px 14px;border-radius:18px;background:var(--orl);text-align:start;font-size:15px;line-height:1.35}
+#net span{flex:1}#net b{color:var(--blue)}.solo #net{display:none}
 .solo nav,.boot nav{display:none}.solo #sheet{padding-bottom:32px}
 
 .h{display:flex;gap:8px;align-items:center}.h h2{flex:1}

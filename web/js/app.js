@@ -1,5 +1,5 @@
 import { $, addDays, calcTargets, clock, esc, f0, f1, icon, num, r1, tot } from './util.js';
-import { D, addEntry, addSaved, api, delEntry, delSaved, editEntry, editSaved, frequent, logged, peek, setD, ui } from './store.js';
+import { D, addEntry, addSaved, api, delEntry, delSaved, editEntry, editSaved, frequent, logged, offline, peek, restore, setD, ui } from './store.js';
 import { drawPlate, garnish, headline, lay, pickUp, rim, serve, setTable } from './plate.js';
 import { B, S, STEPS, amount, formVals, live, savedList, timeDialog } from './screens.js';
 
@@ -49,6 +49,12 @@ const fit = () => {
   plate.style.removeProperty('--plate');
   document.querySelectorAll('#scr [hidden]').forEach((e) => { e.hidden = e === all; });
 };
+/** شريط يبيّن إن المعروض نسخة محفوظة وتاريخها. */
+const net = () => {
+  const b = $('#net');
+  b.hidden = !(ui.off && D?.ready);
+  if (!b.hidden) b.innerHTML = `<span>بدون نت. بياناتك لين ${new Date(ui.off).toLocaleString('ar-SA-u-ca-gregory-nu-latn', { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' })}</span><b>حدّث</b>`;
+};
 const render = ({ top = false, enter = top, delay = 0 } = {}) => {
   if (!D) ui.r = 'auth';
   else if (!D.ready) ui.r = 'start';
@@ -64,6 +70,7 @@ const render = ({ top = false, enter = top, delay = 0 } = {}) => {
   const scr = $('#scr');
   scr.className = '';
   scr.innerHTML = S[ui.r]();
+  net();
   if (ui.r === 'today') fit();
   if (enter) scr.className = 'in';
   if (enter) [...scr.children].forEach((el, i) => el.style.setProperty('--i', Math.min(i, 8)));
@@ -101,14 +108,15 @@ const toast = (m, fn) => {
 const dlg = (h) => { $('#dlg>div').innerHTML = h; $('#dlg').showModal(); };
 const fail = (er) => { ui.er = er; if (!Object.keys(er).length) return false; render(); $('[aria-invalid=true]')?.focus(); return true; };
 
+const expired = () => { setD(null); ui.er = { top: 'انتهت جلستك. ادخل من جديد.' }; ui.f = {}; render({ top: true }); };
 /** يمنع الضغط المكرر، ويعرض الخطأ في مكانه. */
 const run = async (fn, inline) => {
   if (locked) return;
   locked = true; document.body.classList.add('wait');
   try { await fn(); } catch (e) {
-    if (e.status === 401 && D) { setD(null); ui.er = { top: 'انتهت جلستك. ادخل من جديد.' }; ui.f = {}; render({ top: true }); } else if (inline) { ui.er = { ...ui.er, top: e.message }; render(); } else toast(e.message || 'صار خطأ. جرّب مرة ثانية.');
+    if (e.status === 401 && D) expired(); else if (inline) { ui.er = { ...ui.er, top: e.message }; render(); } else toast(e.message || 'صار خطأ. جرّب مرة ثانية.');
     if (!('status' in e)) console.error(e);
-  } finally { locked = false; document.body.classList.remove('wait'); }
+  } finally { locked = false; document.body.classList.remove('wait'); if (ui.off && navigator.onLine) sync(); }
 };
 
 /** يحط وجبة في صحن اليوم مع حركة الملعقة. */
@@ -212,6 +220,7 @@ const nextStep = () => { ui.er = {}; ui.step++; try { localStorage.setItem(OB, J
 const A = {
   go: (v) => go(v),
   close: () => $('#dlg').close(),
+  sync: () => run(async () => { await refresh(); render(); }),
   undo: () => run(async () => { const f = undo; $('#toast').hidden = true; undo = null; if (f) { await f(); render(); } }),
   google,
   logout: () => run(async () => { await api('POST', 'logout'); leave(); }),
@@ -242,8 +251,7 @@ const A = {
   more: () => run(async () => {
     ui.page += 14;
     if (ui.tab === 'history' && logged().length < ui.page && !ui.noOlder) { const o = await api('GET', `days?before=${Object.keys(D.days).sort()[0] || addDays(D.today, -100)}`); if (Object.keys(o).length) Object.assign(D.days, o); else ui.noOlder = true; }
-    render();
-  }),
+  }).then(() => render()),
   saveForm: () => run(async () => {
     const k = ui.k, it = k.startsWith('item'), v = formVals(), e = checkMacros(it), also = ui.f.also;
     if (v.name.length < 2) e.name = 'اكتب اسم من حرفين أو أكثر.';
@@ -369,12 +377,26 @@ document.addEventListener('change', (e) => {
 });
 
 /* ---------- البداية ---------- */
-const refresh = async () => { setD(await api('GET', 'state')); ui.noOlder = false; };
+const refresh = async () => { setD(await api('GET', 'state')); ui.noOlder = false; ui.off = 0; };
+const FORMS = ['form', 'pick', 'profile', 'targets', 'start'];
+const repaint = () => (FORMS.includes(ui.r) ? net() : render());
+/** يحدّث بهدوء. لو ما فيه اتصال يبقى على النسخة المحفوظة. */
+const sync = async () => {
+  if (!D?.ready || locked) return;
+  try { await refresh(); } catch (e) {
+    if (e.status === 401) { expired(); return; }
+    if (e.status !== 0) return;
+    offline();
+  }
+  repaint();
+};
+addEventListener('online', () => { if (ui.off) sync(); });
+addEventListener('offline', () => { if (D?.ready) { offline(); repaint(); } });
 // رجعت للصفحة بعد مدة: حدّث البيانات، ويمكن بدأ يوم جديد
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); return; }
-  if (D?.ready && !ui.busy && !locked && Date.now() - hiddenAt > 60000 && !['form', 'pick', 'profile', 'targets', 'start'].includes(ui.r)) refresh().then(() => render()).catch(() => {});
+  if (D?.ready && !ui.busy && Date.now() - hiddenAt > 60000 && !FORMS.includes(ui.r)) sync();
 });
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
@@ -387,11 +409,12 @@ document.fonts?.ready.then(() => { if (D?.ready && ui.r === 'today') render(); }
 setTable();
 const boot = async () => {
   try { await refresh(); } catch (e) {
-    if (e.status !== 401) {
+    if (e.status === 0 && restore()) offline();
+    else if (e.status !== 401) {
       document.body.className = 'solo'; $('#hl').textContent = 'ما قدرت أفتح صحنك'; $('#sub').textContent = '';
       $('#scr').innerHTML = `<h2>${esc(e.message)}</h2>${B('جرّب مرة ثانية', 'retry')}`; return;
     }
-    const why = new URLSearchParams(location.search).get('login');
+    const why = !D && new URLSearchParams(location.search).get('login');
     if (why) ui.er = { top: LOGIN_ERR[why] || LOGIN_ERR.failed };
   }
   if (location.search) history.replaceState(null, '', location.pathname + location.hash);

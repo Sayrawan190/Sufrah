@@ -5,10 +5,34 @@ export let D = null;
 export const ui = { r: 'today', f: {}, er: {}, chat: [], step: 0, tab: 'week', lib: 'meals', page: 14 };
 export const setD = (d) => { D = d; };
 
+/* آخر نسخة من البيانات على الجهاز، عشان ينفتح الموقع بدون نت. تنمسح مع الخروج أو انتهاء الجلسة. */
+const SAVED = 'sufrah-state';
+let at = 0;
+const forget = () => { try { localStorage.removeItem(SAVED); } catch { /* لا يوجد تخزين */ } };
+const keep = () => {
+  if (!D?.ready) { forget(); return; }
+  at = Date.now();
+  try { localStorage.setItem(SAVED, JSON.stringify({ at, d: D })); } catch { /* لا يوجد تخزين أو امتلأ */ }
+};
+export const restore = () => {
+  try {
+    const s = JSON.parse(localStorage.getItem(SAVED));
+    if (!s?.d?.ready) return false;
+    D = s.d; at = s.at; return true;
+  } catch { return false; }
+};
+/** يعلّم إن المعروض نسخة محفوظة، ويبدأ يوم جديد لو جاء وقته. نفس حسبة food_day في السيرفر، والرياض دايم UTC+3. */
+export const offline = () => {
+  ui.off = at;
+  const t = new Date(Date.now() + (3 - D.p.start) * 36e5).toISOString().slice(0, 10);
+  if (t > D.today) D.today = t;
+};
+
 export class ApiError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
+const LOST = 'ما فيه اتصال. تأكد من الشبكة وجرّب.';
 export const api = async (method, path, body, opts = {}) => {
   const raw = body instanceof Blob;
   let r;
@@ -20,11 +44,17 @@ export const api = async (method, path, body, opts = {}) => {
     });
   } catch (e) {
     if (e.name === 'AbortError') throw e;
-    throw new ApiError(0, 'ما فيه اتصال. تأكد من الشبكة وجرّب.');
+    throw new ApiError(0, LOST);
   }
-  if (r.status === 204) return null;
-  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) forget();
+  if (r.status === 204) { setTimeout(keep); return null; }
+  const j = await r.json().catch((e) => {
+    if (e.name === 'AbortError') throw e;
+    if (r.ok) throw new ApiError(0, LOST); // انقطع قبل ما يكمل الرد
+    return {};
+  });
   if (!r.ok) throw new ApiError(r.status, typeof j.detail === 'string' ? j.detail : 'صار خطأ عندنا. جرّب مرة ثانية.');
+  setTimeout(keep); // بعد ما يتحدث D بالرد
   return j;
 };
 
