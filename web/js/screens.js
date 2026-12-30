@@ -19,9 +19,10 @@ export const steam = (t) => `<div class="cook" role="status"><svg viewBox="0 0 6
 
 const tiles = (s, t) => `<div class="tiles">${[['p', 'بروتين'], ['f', 'دهون'], ['c', 'كارب']].map(([k, n]) => { const l = t[k] - s[k]; return `<div><i style="height:${t[k] ? Math.min(100, s[k] / t[k] * 100) : 0}%"></i><b>${f0(Math.abs(l))}</b>${n} ${l >= 0 ? 'باقي' : 'زيادة'}<br><small>${f0(s[k])} من ${f0(t[k])} جم</small></div>`; }).join('')}</div>`;
 const threeTiles = (m) => `<div class="tiles"><div><b>${f1(m.p)}</b>بروتين</div><div><b>${f1(m.f)}</b>دهون</div><div><b>${f1(m.c)}</b>كارب</div></div>`;
+const unsent = (x) => (x.wait ? `<em>${x.err ? 'ما انقبلت، عدّلها أو احذفها' : 'بانتظار النت'}.</em> ` : '');
 const entries = (d, newest) => {
   const es = peek(d).e;
-  return es.length ? `<ul class="l">${(newest ? (x) => x.reverse() : (x) => x)(es.map((e, k) => `<li class="${e.id === ui.fresh ? 'fresh' : ''}"><button class="r" data-a="edit" data-v="${e.id}" data-d="${d}" aria-label="عدّل ${esc(e.name)}"><i style="background:${FOOD[k % 7][0]}"></i><span><b>${esc(e.name)}</b><small>${esc(e.desc ? `${e.desc}. ` : '')}${macros(e)}</small></span><b>${f0(e.cal)}</b></button>${holdX('del', e.id, e.name, `data-d="${d}"`)}</li>`)).join('')}</ul>` : info('ما فيه وجبات مسجلة في هذا اليوم.');
+  return es.length ? `<ul class="l">${(newest ? (x) => x.reverse() : (x) => x)(es.map((e, k) => `<li class="${e.id === ui.fresh ? 'fresh' : ''}"><button class="r" data-a="edit" data-v="${e.id}" data-d="${d}" aria-label="عدّل ${esc(e.name)}"><i style="background:${FOOD[k % 7][0]}"></i><span><b>${esc(e.name)}</b><small>${unsent(e)}${esc(e.desc ? `${e.desc}. ` : '')}${macros(e)}</small></span><b>${f0(e.cal)}</b></button>${holdX('del', e.id, e.name, `data-d="${d}"`)}</li>`)).join('')}</ul>` : info('ما فيه وجبات مسجلة في هذا اليوم.');
 };
 const notes = (s, t) => {
   const o = [], d = s.cal - t.cal, g = D.p.goal;
@@ -67,7 +68,7 @@ export const savedList = (k, adding) => {
   const q = (ui.f.q || '').trim(), it = k === 'items', xs = D[k].filter((x) => !q || x.name.includes(q)).reverse();
   if (!D[k].length) return info(it ? 'ما عندك أصناف دائمة. احفظ الأشياء اللي توزنها دايم، مثل الرز والدجاج.' : 'ما عندك وجبات دائمة. احفظ الوجبات اللي تكررها عشان تضيفها بضغطة.');
   if (!xs.length) return info('ما لقيت شيء بهذا الاسم.');
-  return `<ul class="l">${xs.map((x) => `<li><button class="r" data-a="${adding ? 'pick' : 'editSaved'}" data-k="${k}" data-v="${x.id}"><span><b>${esc(x.name)}</b><small>${it ? `لكل 100 جم، الحصة ${f0(x.s)} جم. ` : x.desc ? `${esc(x.desc)}. ` : ''}${macros(x)}</small></span><b>${f0(x.cal)}</b></button>${adding ? (it ? '' : `<button class="b s" data-a="eatMeal" data-v="${x.id}" aria-label="حط ${esc(x.name)} في الصحن">حطها</button>`) : holdX('delSaved', x.id, x.name, `data-k="${k}"`)}</li>`).join('')}</ul>`;
+  return `<ul class="l">${xs.map((x) => `<li><button class="r" data-a="${adding ? 'pick' : 'editSaved'}" data-k="${k}" data-v="${x.id}"><span><b>${esc(x.name)}</b><small>${unsent(x)}${it ? `لكل 100 جم، الحصة ${f0(x.s)} جم. ` : x.desc ? `${esc(x.desc)}. ` : ''}${macros(x)}</small></span><b>${f0(x.cal)}</b></button>${adding ? (it ? '' : `<button class="b s" data-a="eatMeal" data-v="${x.id}" aria-label="حط ${esc(x.name)} في الصحن">حطها</button>`) : holdX('delSaved', x.id, x.name, `data-k="${k}"`)}</li>`).join('')}</ul>`;
 };
 const search = (k) => (D[k].length > 4 ? `<div class="f"><label for="q">ابحث بالاسم</label><input type="text" id="q" value="${esc(ui.f.q || '')}" autocomplete="off"></div>` : '');
 const aiLeft = () => `<p class="dim">باقي لك ${D.ai} من ${D.aiLimit} مرات اليوم.</p>`;

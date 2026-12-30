@@ -15,6 +15,36 @@ def today(c):
     return date.fromisoformat(c.get("/api/state").json()["today"])
 
 
+# ---------- إضافات بدون نت ----------
+def test_resent_addition_is_saved_once(me):
+    cid = "a" * 32
+    for path, body in [("entries", MEAL), ("meals", MEAL), ("items", ITEM)]:
+        a = me.post(f"/api/{path}", json={**body, "cid": cid}).json()
+        b = me.post(f"/api/{path}", json={**body, "cid": cid, "name": "بعد التعديل"})
+        assert b.status_code == 201, b.text
+        b = b.json()
+        a, b = a.get("entry", a), b.get("entry", b)
+        assert a["id"] == b["id"] and b["name"] == "بعد التعديل"
+    s = me.get("/api/state").json()
+    assert len(s["days"][s["today"]]["e"]) == len(s["meals"]) == len(s["items"]) == 1
+    # بدون رقم، كل إضافة مستقلة
+    me.post("/api/meals", json=MEAL), me.post("/api/meals", json=MEAL)
+    assert len(me.get("/api/state").json()["meals"]) == 3
+
+
+def test_resent_entry_stays_on_its_day(me):
+    day, body = today(me) - timedelta(days=1), {**MEAL, "cid": "b" * 32}
+    assert me.post("/api/entries", json={**body, "day": str(day)}).json()["day"] == str(day)
+    assert me.post("/api/entries", json=body).json()["day"] == str(day)
+
+
+def test_same_cid_from_two_users_does_not_mix(new):
+    a, b, body = new("aaa"), new("bbb"), {**MEAL, "cid": "c" * 32}
+    assert a.post("/api/meals", json=body).json()["id"] != b.post("/api/meals", json=body).json()["id"]
+    assert a.get("/api/state").json()["id"] != b.get("/api/state").json()["id"]
+    assert a.post("/api/meals", json={**MEAL, "cid": "x"}).status_code == 422
+
+
 # ---------- الدخول والحماية ----------
 def client():
     return TestClient(app, headers={"X-Sufrah": "1"})

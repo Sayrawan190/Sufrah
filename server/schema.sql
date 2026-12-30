@@ -92,6 +92,14 @@ CREATE TABLE IF NOT EXISTS meals (
 );
 CREATE INDEX IF NOT EXISTS meals_user ON meals (user_id);
 
+-- رقم من الجهاز لكل إضافة، عشان اللي تنرسل مرتين (انقطع النت قبل الرد) ما تتكرر
+ALTER TABLE entries ADD COLUMN IF NOT EXISTS cid text;
+ALTER TABLE items ADD COLUMN IF NOT EXISTS cid text;
+ALTER TABLE meals ADD COLUMN IF NOT EXISTS cid text;
+CREATE UNIQUE INDEX IF NOT EXISTS entries_cid ON entries (user_id, cid);
+CREATE UNIQUE INDEX IF NOT EXISTS items_cid ON items (user_id, cid);
+CREATE UNIQUE INDEX IF NOT EXISTS meals_cid ON meals (user_id, cid);
+
 CREATE TABLE IF NOT EXISTS weights (
     user_id bigint NOT NULL REFERENCES users ON DELETE CASCADE,
     day     date NOT NULL,

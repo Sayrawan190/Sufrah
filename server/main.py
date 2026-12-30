@@ -64,6 +64,7 @@ async def invalid(_, exc):
 # ---------- أشكال البيانات ----------
 Text = Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=80)]
+Cid = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")] | None  # رقم الإضافة من الجهاز
 
 
 def F(lo, hi, **k):
@@ -80,7 +81,11 @@ class Meal(BaseModel):
     g: float = F(0, 5000, default=0)
 
 
-class Entry(Meal):
+class NewMeal(Meal):
+    cid: Cid = None
+
+
+class Entry(NewMeal):
     day: date | None = None
 
 
@@ -91,6 +96,10 @@ class Item(BaseModel):
     f: float = F(0, 100)
     c: float = F(0, 100)
     s: float = F(1, 2000)
+
+
+class NewItem(Item):
+    cid: Cid = None
 
 
 class Profile(BaseModel):
@@ -158,6 +167,10 @@ class Sub(BaseModel):
 ENTRY = "id, name, note AS desc, cal, p, f, c, grams AS g"
 MEAL = "id, name, note AS desc, cal, p, f, c, grams AS g"
 ITEM = "id, name, cal, p, f, c, serving AS s"
+# نفس الإضافة انرسلت مرة ثانية: نعتمد آخر قيم ونرجّع نفس الصف
+SAME = "ON CONFLICT (user_id, cid) DO UPDATE SET name=EXCLUDED.name, cal=EXCLUDED.cal, p=EXCLUDED.p, f=EXCLUDED.f, c=EXCLUDED.c"
+SAME_MEAL = f"{SAME}, note=EXCLUDED.note, grams=EXCLUDED.grams"
+SAME_ITEM = f"{SAME}, serving=EXCLUDED.serving"
 
 
 def today_of(u) -> date:
@@ -224,7 +237,7 @@ def state(c, uid: int) -> dict:
     today = today_of(u)
     q = lambda sql: c.execute(sql, (uid,)).fetchall()
     return {
-        "today": today.isoformat(), "ready": u["ready"], "email": u["email"],
+        "id": u["id"], "today": today.isoformat(), "ready": u["ready"], "email": u["email"],
         "p": {"name": u["name"], "gen": u["gender"], "yob": u["birth_year"], "h": u["height"], "w": u["weight"],
               "act": u["activity"], "goal": u["goal"], "start": u["day_start"]},
         "t": targets_of(u), "days": days_between(c, uid, today - timedelta(days=RECENT_DAYS), today),
@@ -330,10 +343,10 @@ def add_entry(b: Entry, u=User):
         raise HTTPException(422, "ما تقدر تسجل ليوم ما جاء.")
     with db.tx() as c:
         ensure_day(c, u["id"], day)
-        e = c.execute(f"""INSERT INTO entries (user_id, day, name, note, cal, p, f, c, grams)
-                          VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING {ENTRY}""",
-                      (u["id"], day, b.name, b.desc, b.cal, b.p, b.f, b.c, b.g)).fetchone()
-        return {"day": day.isoformat(), "entry": e}
+        e = c.execute(f"""INSERT INTO entries (user_id, day, name, note, cal, p, f, c, grams, cid)
+                          VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) {SAME_MEAL} RETURNING day, {ENTRY}""",
+                      (u["id"], day, b.name, b.desc, b.cal, b.p, b.f, b.c, b.g, b.cid)).fetchone()
+        return {"day": e.pop("day").isoformat(), "entry": e}
 
 
 @app.put("/api/entries/{id}")
@@ -360,11 +373,11 @@ def older_days(before: date, u=User):
 
 
 @app.post("/api/meals", status_code=201)
-def add_meal(b: Meal, u=User):
+def add_meal(b: NewMeal, u=User):
     with db.tx() as c:
-        return c.execute(f"""INSERT INTO meals (user_id, name, note, cal, p, f, c, grams)
-                             VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING {MEAL}""",
-                         (u["id"], b.name, b.desc, b.cal, b.p, b.f, b.c, b.g)).fetchone()
+        return c.execute(f"""INSERT INTO meals (user_id, name, note, cal, p, f, c, grams, cid)
+                             VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) {SAME_MEAL} RETURNING {MEAL}""",
+                         (u["id"], b.name, b.desc, b.cal, b.p, b.f, b.c, b.g, b.cid)).fetchone()
 
 
 @app.put("/api/meals/{id}")
@@ -376,11 +389,11 @@ def edit_meal(id: int, b: Meal, u=User):
 
 
 @app.post("/api/items", status_code=201)
-def add_item(b: Item, u=User):
+def add_item(b: NewItem, u=User):
     with db.tx() as c:
-        return c.execute(f"""INSERT INTO items (user_id, name, cal, p, f, c, serving)
-                             VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING {ITEM}""",
-                         (u["id"], b.name, b.cal, b.p, b.f, b.c, b.s)).fetchone()
+        return c.execute(f"""INSERT INTO items (user_id, name, cal, p, f, c, serving, cid)
+                             VALUES (%s,%s,%s,%s,%s,%s,%s,%s) {SAME_ITEM} RETURNING {ITEM}""",
+                         (u["id"], b.name, b.cal, b.p, b.f, b.c, b.s, b.cid)).fetchone()
 
 
 @app.put("/api/items/{id}")

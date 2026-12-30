@@ -1,5 +1,5 @@
 import { $, addDays, calcTargets, clock, esc, f0, f1, icon, num, r1, tot } from './util.js';
-import { D, addEntry, addSaved, api, delEntry, delSaved, editEntry, editSaved, frequent, logged, offline, peek, restore, setD, ui } from './store.js';
+import { ApiError, D, addEntry, addSaved, api, delEntry, delSaved, editEntry, editSaved, flush, frequent, logged, offline, peek, real, restore, setD, ui, unsent, waiting } from './store.js';
 import { drawPlate, garnish, headline, lay, pickUp, rim, serve, setTable } from './plate.js';
 import { B, S, STEPS, amount, formVals, live, savedList, timeDialog } from './screens.js';
 
@@ -49,11 +49,12 @@ const fit = () => {
   plate.style.removeProperty('--plate');
   document.querySelectorAll('#scr [hidden]').forEach((e) => { e.hidden = e === all; });
 };
-/** شريط يبيّن إن المعروض نسخة محفوظة وتاريخها. */
+const adds = (n) => (n === 1 ? 'إضافة وحدة' : n === 2 ? 'إضافتين' : `${n} ${n < 11 ? 'إضافات' : 'إضافة'}`);
+/** شريط يبيّن إن المعروض نسخة محفوظة، أو إن فيه إضافات ما انرسلت. */
 const net = () => {
-  const b = $('#net');
-  b.hidden = !(ui.off && D?.ready);
-  if (!b.hidden) b.innerHTML = `<span>بدون نت. بياناتك لين ${new Date(ui.off).toLocaleString('ar-SA-u-ca-gregory-nu-latn', { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' })}</span><b>حدّث</b>`;
+  const b = $('#net'), n = waiting();
+  b.hidden = !(D?.ready && (ui.off || n));
+  if (!b.hidden) b.innerHTML = `<span>${!ui.off ? `ما انرسلت: ${adds(n)}` : n ? `بدون نت. بنرسل ${adds(n)} لما يرجع` : `بدون نت. بياناتك لين ${new Date(ui.off).toLocaleString('ar-SA-u-ca-gregory-nu-latn', { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' })}`}</span><b>حدّث</b>`;
 };
 const render = ({ top = false, enter = top, delay = 0 } = {}) => {
   if (!D) ui.r = 'auth';
@@ -116,7 +117,7 @@ const run = async (fn, inline) => {
   try { await fn(); } catch (e) {
     if (e.status === 401 && D) expired(); else if (inline) { ui.er = { ...ui.er, top: e.message }; render(); } else toast(e.message || 'صار خطأ. جرّب مرة ثانية.');
     if (!('status' in e)) console.error(e);
-  } finally { locked = false; document.body.classList.remove('wait'); if (ui.off && navigator.onLine) sync(); }
+  } finally { locked = false; document.body.classList.remove('wait'); if ((ui.off || unsent()) && navigator.onLine) sync(); }
 };
 
 /** يحط وجبة في صحن اليوم مع حركة الملعقة. */
@@ -129,7 +130,7 @@ const eat = async (m, also) => {
   serve(n, (before + r.entry.cal / 2) / full * 360);
   const hit = onTarget(cal) && !onTarget(before);
   if (hit) garnish();
-  toast(hit ? 'صحة وعافية، ضبطت صحن اليوم!' : also ? 'انحطت في الصحن وانحفظت في وجباتك' : `انحطت في الصحن: ${m.name}`, async () => { for (const u of undos) await u(); });
+  toast(r.entry.wait ? 'انحطت في الصحن، وبنرسلها لما يرجع النت' : hit ? 'صحة وعافية، ضبطت صحن اليوم!' : also ? 'انحطت في الصحن وانحفظت في وجباتك' : `انحطت في الصحن: ${m.name}`, async () => { for (const u of undos) await u(); });
 };
 const askTargets = () => {
   const n = calcTargets(D.p);
@@ -223,7 +224,12 @@ const A = {
   sync: () => run(async () => { await refresh(); render(); }),
   undo: () => run(async () => { const f = undo; $('#toast').hidden = true; undo = null; if (f) { await f(); render(); } }),
   google,
-  logout: () => run(async () => { await api('POST', 'logout'); leave(); }),
+  logout: () => run(async () => {
+    await refresh();
+    const n = waiting();
+    if (n) { render(); throw new ApiError(409, `عندك ${adds(n)} ما انرسلت. أرسلها أو احذفها قبل ما تخرج.`); }
+    await api('POST', 'logout'); leave();
+  }),
 
   again: (v) => run(async () => { const e = frequent().find((x) => x.name === v); if (e) await eat(e); }),
   eatMeal: (v) => run(async () => { const m = D.meals.find((x) => x.id === +v); if (m) await eat(m); }),
@@ -377,26 +383,36 @@ document.addEventListener('change', (e) => {
 });
 
 /* ---------- البداية ---------- */
-const refresh = async () => { setD(await api('GET', 'state')); ui.noOlder = false; ui.off = 0; };
+// الحالة أول، عشان نتأكد مين صاحب الجلسة قبل ما نرسل إضافاته
+const refresh = async () => {
+  setD(await api('GET', 'state')); ui.noOlder = false;
+  try { await flush(); } finally { ui.id = real(ui.id); ui.fresh = real(ui.fresh); }
+  ui.off = 0;
+};
 const FORMS = ['form', 'pick', 'profile', 'targets', 'start'];
 const repaint = () => (FORMS.includes(ui.r) ? net() : render());
+let syncing = false;
 /** يحدّث بهدوء. لو ما فيه اتصال يبقى على النسخة المحفوظة. */
 const sync = async () => {
-  if (!D?.ready || locked) return;
+  if (!D?.ready || locked || syncing) return;
+  syncing = true;
   try { await refresh(); } catch (e) {
     if (e.status === 401) { expired(); return; }
     if (e.status !== 0) return;
     offline();
-  }
+  } finally { syncing = false; }
   repaint();
 };
-addEventListener('online', () => { if (ui.off) sync(); });
+const stale = () => ui.off || unsent();
+addEventListener('online', () => { if (stale()) sync(); });
+// المتصفح أحيانًا ما يعلمنا إن الاتصال رجع
+setInterval(() => { if (!document.hidden && navigator.onLine && !ui.busy && stale()) sync(); }, 30000);
 addEventListener('offline', () => { if (D?.ready) { offline(); repaint(); } });
 // رجعت للصفحة بعد مدة: حدّث البيانات، ويمكن بدأ يوم جديد
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); return; }
-  if (D?.ready && !ui.busy && Date.now() - hiddenAt > 60000 && !FORMS.includes(ui.r)) sync();
+  if (D?.ready && !ui.busy && (stale() || Date.now() - hiddenAt > 60000) && !FORMS.includes(ui.r)) sync();
 });
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
@@ -409,7 +425,7 @@ document.fonts?.ready.then(() => { if (D?.ready && ui.r === 'today') render(); }
 setTable();
 const boot = async () => {
   try { await refresh(); } catch (e) {
-    if (e.status === 0 && restore()) offline();
+    if (e.status === 0 && (D?.ready || restore())) offline();
     else if (e.status !== 401) {
       document.body.className = 'solo'; $('#hl').textContent = 'ما قدرت أفتح صحنك'; $('#sub').textContent = '';
       $('#scr').innerHTML = `<h2>${esc(e.message)}</h2>${B('جرّب مرة ثانية', 'retry')}`; return;
