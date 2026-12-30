@@ -31,7 +31,7 @@ const onTarget = (cal) => { const q = cal / D.t.cal; return D.p.goal === 'cut' ?
 
 /* ---------- الرسم والتنقل ---------- */
 const TOP = { today: 'today', foods: 'foods', progress: 'progress', day: 'progress', me: 'me', profile: 'me', targets: 'me', reminders: 'me', export: 'me' };
-const HASH = ['today', 'add', 'meals', 'items', 'ai', 'photo', 'foods', 'progress', 'me', 'profile', 'targets', 'reminders', 'export'];
+const HASH = ['today', 'add', 'meals', 'items', 'ai', 'foods', 'progress', 'me', 'profile', 'targets', 'reminders', 'export'];
 
 /* الرئيسية ما تنسحب: نعرض قد ما تسع الشاشة، والباقي ورا "شوف الكل". */
 const fit = () => {
@@ -51,10 +51,11 @@ const fit = () => {
 };
 const render = ({ top = false, enter = top, delay = 0 } = {}) => {
   if (!D) ui.r = 'auth';
-  else if (!D.ready || ui.redo) ui.r = 'start';
+  else if (!D.ready) ui.r = 'start';
   else if (ui.r === 'auth' || ui.r === 'start') ui.r = 'today';
-  if (ui.r === 'start' && !ui.ob) { let d; try { d = JSON.parse(localStorage.getItem(OB)); } catch { /* مسودة تالفة */ } ui.ob = { start: 4, ...D.p, ...(D.ready ? {} : d?.ob) }; ui.step = D.ready ? 0 : d?.step || 0; ui.f = { ...ui.ob }; }
+  if (ui.r === 'start' && !ui.ob) { let d; try { d = JSON.parse(localStorage.getItem(OB)); } catch { /* مسودة تالفة */ } ui.ob = { start: 4, ...D.p, ...d?.ob }; ui.step = d?.step || 0; ui.f = { ...ui.ob }; }
   if ((ui.r === 'pick' && !ui.pick) || (ui.r === 'form' && !ui.k)) ui.r = 'add';
+  if (ui.r === 'ai' && !D.aiOn) ui.r = 'add';
   const a = document.activeElement, id = a?.id, k = a?.dataset?.a && [a.dataset.a, a.dataset.v || ''], pos = a?.selectionStart;
   const full = ['today', 'start', 'auth'].includes(ui.r);
   $('#app').className = full ? '' : 'mini';
@@ -75,7 +76,6 @@ const render = ({ top = false, enter = top, delay = 0 } = {}) => {
 const prefill = (r) => (r === 'profile' ? { ...D.p } : r === 'targets' ? { ...D.t } : {});
 const go = (r, o = {}, f, opt = {}) => {
   ctl?.abort(); ctl = null; ui.busy = false;
-  if (ui.img && r !== 'photo') { URL.revokeObjectURL(ui.img); ui.img = ''; }
   if (r !== 'today') ui.fresh = 0;
   $('#toast').hidden = true; undo = null;
   Object.assign(ui, { er: {}, f: f || prefill(r), page: 14 }, o, { r });
@@ -89,7 +89,7 @@ const fromHash = () => {
   if (r === 'progress' && ['week', 'history', 'weight', 'month'].includes(tab)) ui.tab = tab;
   return HASH.includes(r) ? r : 'today';
 };
-addEventListener('popstate', () => { if (!D?.ready || ui.redo) return; const r = fromHash(); ctl?.abort(); ui.busy = false; Object.assign(ui, { r, er: {}, f: prefill(r) }); if (r === 'reminders') pushState(); render({ top: true }); });
+addEventListener('popstate', () => { if (!D?.ready) return; const r = fromHash(); ctl?.abort(); ui.busy = false; Object.assign(ui, { r, er: {}, f: prefill(r) }); if (r === 'reminders') pushState(); render({ top: true }); });
 
 const toast = (m, fn) => {
   const t = $('#toast');
@@ -106,7 +106,7 @@ const run = async (fn, inline) => {
   if (locked) return;
   locked = true; document.body.classList.add('wait');
   try { await fn(); } catch (e) {
-    if (e.status === 401 && D) { setD(null); ui.auth = 'login'; ui.er = { top: 'انتهت جلستك. ادخل من جديد.' }; ui.f = {}; render({ top: true }); } else if (inline) { ui.er = { ...ui.er, top: e.message }; render(); } else toast(e.message || 'صار خطأ. جرّب مرة ثانية.');
+    if (e.status === 401 && D) { setD(null); ui.er = { top: 'انتهت جلستك. ادخل من جديد.' }; ui.f = {}; render({ top: true }); } else if (inline) { ui.er = { ...ui.er, top: e.message }; render(); } else toast(e.message || 'صار خطأ. جرّب مرة ثانية.');
     if (!('status' in e)) console.error(e);
   } finally { locked = false; document.body.classList.remove('wait'); }
 };
@@ -175,18 +175,6 @@ const say = (t) => {
     render(); [...document.querySelectorAll('.msg.u')].at(-1)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   });
 };
-const readPhoto = async (file) => {
-  let blob;
-  try {
-    const im = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(im.width, im.height)), c = document.createElement('canvas');
-    c.width = im.width * k; c.height = im.height * k; c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
-    blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.9));
-  } catch { ui.er = { top: 'ما قدرت أفتح الصورة. جرّب JPG أو PNG.' }; render(); return; }
-  if (ui.img) URL.revokeObjectURL(ui.img);
-  ui.img = URL.createObjectURL(blob);
-  ai('label', blob, (r) => openLabel({ name: r.name, cal: r.cal, p: r.p, f: r.f, c: r.c, s: r.s ?? '' }, r.basis));
-};
-const openLabel = (f, b) => go('pick', { pick: { t: 'photo', u: b === '100' ? 'g' : 's', b } }, { ...f, amt: b === '100' ? '100' : '1' });
 
 /* ---------- الإشعارات ---------- */
 const pushState = async () => {
@@ -207,63 +195,43 @@ const pushOn = async () => {
 const putReminder = async (k, r) => { if (r) await api('PUT', `reminders/${k}`, r); else await api('DELETE', `reminders?kind=${k}`); if (r) D.rem[k] = r; else delete D.rem[k]; render(); };
 
 /* ---------- الدخول ---------- */
-const enter = (path) => run(async () => {
-  const f = ui.f, e = {};
-  if (!/^[A-Za-z0-9_.]{3,30}$/.test((f.username || '').trim())) e.username = 'من 3 إلى 30 خانة: حروف إنجليزية وأرقام.';
-  if ((f.password || '').length < (path === 'login' ? 1 : 8)) e.password = path === 'login' ? 'اكتب كلمة المرور.' : '8 خانات أو أكثر.';
-  if ($('#code') && !(f.code || '').trim()) e.code = 'اكتب الرمز.';
-  if (fail(e)) return;
-  const d = await api('POST', path, { username: f.username.trim(), password: f.password, ...(path === 'login' ? {} : { code: (f.code || '').trim() }) });
-  setD(d); Object.assign(ui, { r: 'today', f: {}, er: {}, chat: [], ob: null, redo: false, noOlder: false });
-  if (d.ready) go(fromHash()); else render({ top: true });
-}, true);
-const leave = () => { setD(null); try { localStorage.removeItem(OB); } catch { /* لا يوجد تخزين */ } Object.assign(ui, { auth: 'login', f: {}, er: {}, chat: [], ob: null, redo: false }); history.replaceState(null, '', '/'); render({ top: true }); };
+const LOGIN_ERR = {
+  cancelled: 'ما كمّلت الدخول بجوجل. جرّب مرة ثانية.', expired: 'انتهت مدة الدخول. جرّب مرة ثانية.',
+  failed: 'ما قدرت أكمّل الدخول مع جوجل. جرّب مرة ثانية.',
+};
+const google = () => run(async () => { ui.er = {}; location.href = (await api('POST', 'google/start')).url; }, true);
+const leave = () => { setD(null); try { localStorage.removeItem(OB); } catch { /* لا يوجد تخزين */ } Object.assign(ui, { f: {}, er: {}, chat: [], ob: null }); history.replaceState(null, '', '/'); render({ top: true }); };
 const finish = (targets) => run(async () => {
   setD(await api('POST', 'onboard', { profile: profileBody(ui.ob), targets }));
   try { localStorage.removeItem(OB); } catch { /* لا يوجد تخزين */ }
-  Object.assign(ui, { ob: null, redo: false, step: 0 }); go('today'); garnish(); toast('صحنك جاهز');
+  Object.assign(ui, { ob: null, step: 0 }); go('today'); garnish(); toast('صحنك جاهز');
 }, true);
-const nextStep = () => { ui.er = {}; ui.step++; if (!D.ready) try { localStorage.setItem(OB, JSON.stringify({ ob: ui.ob, step: ui.step })); } catch { /* لا يوجد تخزين */ } render({ top: true }); };
+const nextStep = () => { ui.er = {}; ui.step++; try { localStorage.setItem(OB, JSON.stringify({ ob: ui.ob, step: ui.step })); } catch { /* لا يوجد تخزين */ } render({ top: true }); };
 
 /* ---------- الأوامر ---------- */
 const A = {
   go: (v) => go(v),
   close: () => $('#dlg').close(),
   undo: () => run(async () => { const f = undo; $('#toast').hidden = true; undo = null; if (f) { await f(); render(); } }),
-  login: () => enter('login'), register: () => enter('register'), claim: () => enter('claim'),
-  authTab(v) { ui.auth = v; ui.er = {}; ui.f = { username: ui.f.username || '' }; render({ top: true }); },
+  google,
   logout: () => run(async () => { await api('POST', 'logout'); leave(); }),
 
   again: (v) => run(async () => { const e = frequent().find((x) => x.name === v); if (e) await eat(e); }),
   eatMeal: (v) => run(async () => { const m = D.meals.find((x) => x.id === +v); if (m) await eat(m); }),
   edit(v, b) { const d = b.dataset.d || D.today, e = peek(d).e.find((x) => x.id === +v); if (e) go('form', { k: 'entry', id: e.id, day: d, back: '' }, { ...e, g: e.g || '' }); },
   del: (v, b) => run(async () => { const d = b.dataset.d, e = peek(d).e.find((x) => x.id === +v); if (!e) return; const { undo: u } = await delEntry(e.id, d); if (d === D.today) pickUp(); render(); toast(`انحذفت: ${e.name}`, u); }),
-  form(v) { go('form', { k: v, id: 0, day: D.today, back: ['add', 'meals', 'items', 'ai', 'photo'].includes(ui.r) ? ui.r : '' }, {}); },
+  form(v) { go('form', { k: v, id: 0, day: D.today, back: ['add', 'meals', 'items', 'ai'].includes(ui.r) ? ui.r : '' }, {}); },
 
   pick(v, b) { const t = b.dataset.k === 'items' ? 'item' : 'meal', x = D[b.dataset.k].find((y) => y.id === +v); if (x) go('pick', { pick: { t, v: x, u: 's' } }, { amt: '1' }); },
-  unit(v) { const k = ui.pick, a = num(ui.f.amt) || 0, s = k.t === 'item' ? k.v.s : num(ui.f.s) || 0; if (k.u !== v) { k.u = v; ui.f.amt = String(v === 'g' ? Math.round(a * s) || 100 : s ? r1(a / s) || 1 : 1); } render(); },
-  basis(v) { ui.pick.b = v; render(); },
+  unit(v) { const k = ui.pick, a = num(ui.f.amt) || 0, s = k.v.s; if (k.u !== v) { k.u = v; ui.f.amt = String(v === 'g' ? Math.round(a * s) || 100 : s ? r1(a / s) || 1 : 1); } render(); },
   amt(v) { ui.f.amt = v; render(); },
   step(v) { const s = ui.pick.u === 'g' ? 10 : 0.5; ui.f.amt = String(Math.max(s, r1((num(ui.f.amt) || 0) + v * s))); render(); },
   eatPick: () => run(async () => {
     const k = ui.pick, x = amount(), a = num(ui.f.amt), e = {};
-    if (k.t === 'photo') {
-      Object.assign(e, checkMacros(false));
-      if (x.name.length < 2) e.name = 'اكتب اسم المنتج.';
-      if ((k.b === '100') === (k.u === 's') && !(num(ui.f.s) > 0)) e.s = 'اكتب حجم الحصة عشان أحسبها.';
-    }
     if (!(a > 0 && a <= (k.u === 'g' ? 5000 : 50))) e.amt = k.u === 'g' ? 'اكتب جرامات بين 1 و5000.' : 'اكتب عدد حصص بين 0.5 و50.';
-    else if (!Object.keys(e).length && (x.cal < 0.1 || x.cal > 5000)) e.amt = 'الناتج خارج المعقول. راجع الكمية.';
+    else if (x.cal < 0.1 || x.cal > 5000) e.amt = 'الناتج خارج المعقول. راجع الكمية.';
     if (!fail(e)) await eat(x);
   }, true),
-  photoItem: () => run(async () => {
-    const e = checkMacros(false), s = num(ui.f.s), name = (ui.f.name || '').trim(), k = ui.pick.b === '100' ? 1 : 100 / s, q = (i) => r1(num(ui.f[i]) * k);
-    if (name.length < 2) e.name = 'اكتب اسم المنتج.';
-    if (!(s > 0 && s <= 2000)) e.s = 'اكتب حجم الحصة بالجرام.';
-    if (fail(e)) return;
-    const { undo: u } = await addSaved('items', { name, cal: q('cal'), p: q('p'), f: q('f'), c: q('c'), s }); toast(`انحفظ في أصنافك: ${name}`, u);
-  }, true),
-  photoManual: () => openLabel({}, 'serv'),
 
   editSaved(v, b) { const k = b.dataset.k, x = D[k].find((y) => y.id === +v); if (x) go('form', { k: k === 'items' ? 'itemE' : 'mealE', id: x.id, back: '' }, { ...x }); },
   delSaved: (v, b) => run(async () => { const k = b.dataset.k, x = D[k].find((y) => y.id === +v); if (!x) return; const { undo: u } = await delSaved(k, x.id); render(); toast(`انحذف من أكلاتك: ${x.name}. سجلك ما تغيّر.`, u); }),
@@ -316,9 +284,6 @@ const A = {
   pushTest: () => run(async () => { const { sent } = await api('POST', 'push/test'); toast(sent ? 'أرسلناه، بيوصلك الحين' : 'ما وصل لخدمة التنبيهات. عطّل التنبيهات وفعّلها من جديد.'); }),
   remOff: () => run(async () => { await api('DELETE', 'reminders'); D.rem = {}; render(); toast('توقفت كل التذكيرات'); }),
 
-  restart: () => dlg(`<h3>تعيد التسجيل من البداية؟</h3><p>بنسألك عن معلوماتك من جديد. وجباتك وسجلك يبقون.</p>${B('ابدأ من جديد', 'doRestart')}${B('رجوع', 'close', '', 'o')}`),
-  doRestart() { $('#dlg').close(); ui.redo = true; ui.ob = null; ui.er = {}; render({ top: true }); },
-  obCancel() { ui.redo = false; ui.ob = null; go('me'); },
   obNext() { const k = STEPS[ui.step][0], v = ui.f[k]; if (k !== 'start' && fail(checkProfile([k], ui.f))) return; ui.ob[k] = k === 'name' ? v.trim() : k === 'start' ? +(v ?? 4) : num(v); nextStep(); },
   obSet(v) { ui.ob[STEPS[ui.step][0]] = v; nextStep(); },
   obBack() { ui.er = {}; ui.step--; render({ top: true }); },
@@ -339,7 +304,6 @@ const A = {
     const r = { hour: h % 12 + (ui.tm.pm ? 12 : 0), minute: m, weekday: ui.tm.wd ?? null };
     $('#dlg').close(); await putReminder(ui.tm.k, r); toast(`بنذكرك ${clock(r)}`);
   }),
-  delAccount: () => run(async () => { await api('DELETE', 'account'); leave(); toast('انحذف حسابك'); }),
 };
 
 const pressed = (a, v) => document.querySelectorAll(`[data-a=${a}]`).forEach((b) => b.setAttribute('aria-pressed', b.dataset.v === v));
@@ -379,14 +343,14 @@ document.addEventListener('keydown', (e) => {
   const t = e.target;
   if (t.id === 'msg') { e.preventDefault(); say(ui.f.msg); return; }
   if (t.id === 'tmh' || t.id === 'tmm') { e.preventDefault(); A.tmSave(); return; }
-  if (!t.matches('#scr input:not([type=checkbox]):not([type=file])') || t.id === 'q') return;
-  const a = { form: 'saveForm', pick: 'eatPick', profile: 'saveProfile', targets: 'saveTargets', progress: 'saveWeight', auth: ui.auth }[ui.r] || (ui.r === 'start' && STEPS[ui.step][0] !== 't' ? 'obNext' : '');
+  if (!t.matches('#scr input:not([type=checkbox])') || t.id === 'q') return;
+  const a = { form: 'saveForm', pick: 'eatPick', profile: 'saveProfile', targets: 'saveTargets', progress: 'saveWeight', auth: 'google' }[ui.r] || (ui.r === 'start' && STEPS[ui.step][0] !== 't' ? 'obNext' : '');
   if (a) A[a]();
 });
 const clearError = (k) => { if (ui.er[k]) { delete ui.er[k]; $(`#${k}`)?.removeAttribute('aria-invalid'); $(`#${k}-e`)?.remove(); } };
 document.addEventListener('input', (e) => {
   const t = e.target;
-  if (!t.id || t.dataset.c || t.type === 'file' || t.closest('dialog')) return;
+  if (!t.id || t.dataset.c || t.closest('dialog')) return;
   ui.f[t.id] = t.type === 'checkbox' ? t.checked : t.value;
   clearError(t.id);
   if (t.id === 'q') { $('#lst').innerHTML = savedList(ui.r === 'foods' ? ui.lib : ui.r, ui.r !== 'foods'); return; }
@@ -398,7 +362,6 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('change', (e) => {
   const t = e.target, c = t.dataset.c, v = t.dataset.v;
-  if (t.id === 'file') { if (t.files[0]) readPhoto(t.files[0]); return; }
   if (!c) return;
   const hour = { b: 8, l: 13, d: 20, s: 17, w: 9 }[v];
   const next = t.checked ? { hour, minute: 0, weekday: v === 'w' ? 5 : null } : null;
@@ -428,8 +391,10 @@ const boot = async () => {
       document.body.className = 'solo'; $('#hl').textContent = 'ما قدرت أفتح صحنك'; $('#sub').textContent = '';
       $('#scr').innerHTML = `<h2>${esc(e.message)}</h2>${B('جرّب مرة ثانية', 'retry')}`; return;
     }
-    ui.needCode = (await api('GET', 'config').catch(() => ({}))).signupCode;
+    const why = new URLSearchParams(location.search).get('login');
+    if (why) ui.er = { top: LOGIN_ERR[why] || LOGIN_ERR.failed };
   }
+  if (location.search) history.replaceState(null, '', location.pathname + location.hash);
   if (D?.ready) { ui.r = fromHash(); ui.f = prefill(ui.r); if (ui.r === 'reminders') pushState(); }
   render({ enter: true }); lay();
 };

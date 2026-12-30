@@ -1,5 +1,6 @@
 import io
 import logging
+import secrets
 import threading
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
@@ -8,18 +9,17 @@ from typing import Annotated, Literal
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from starlette.concurrency import run_in_threadpool
 from openpyxl import Workbook
 from pydantic import BaseModel, Field, StringConstraints
 
-from . import ai, auth, config, db, nutrition, push, setup
+from . import admin, ai, auth, config, db, google, nutrition, push, setup
 from .auth import User
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+log = logging.getLogger("sufrah")
 RECENT_DAYS = 100
-PHOTO_MAX = 6 * 1024 * 1024
 
 
 @asynccontextmanager
@@ -36,6 +36,7 @@ async def lifespan(_):
 
 
 app = FastAPI(title="Sufrah", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app.include_router(admin.router)
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 
@@ -49,7 +50,7 @@ async def guard(request: Request, call_next):
     r.headers["X-Content-Type-Options"] = "nosniff"
     r.headers["Referrer-Policy"] = "same-origin"
     r.headers["Content-Security-Policy"] = (
-        "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; "
+        "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
         "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
     r.headers["Cache-Control"] = "no-store" if api else "no-cache"
     return r
@@ -63,23 +64,10 @@ async def invalid(_, exc):
 # ---------- أشكال البيانات ----------
 Text = Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=80)]
-Username = Annotated[str, StringConstraints(strip_whitespace=True, to_lower=True, pattern=r"^[A-Za-z0-9_.]{3,30}$")]
-Password = Annotated[str, StringConstraints(min_length=8, max_length=200)]
 
 
 def F(lo, hi, **k):
     return Field(ge=lo, le=hi, allow_inf_nan=False, **k)
-
-
-class Login(BaseModel):
-    username: Username
-    password: Annotated[str, StringConstraints(max_length=200)]
-
-
-class Register(BaseModel):
-    username: Username
-    password: Password
-    code: str = Field("", max_length=100)
 
 
 class Meal(BaseModel):
@@ -194,10 +182,10 @@ def days_between(c, uid: int, a: date, b: date) -> dict:
     return out
 
 
-def ai_left(c, uid: int, day: date) -> dict:
-    used = {r["kind"]: r["n"] for r in c.execute("SELECT kind, n FROM ai_usage WHERE user_id = %s AND day = %s",
-                                                 (uid, day))}
-    return {k: max(0, n - used.get(k, 0)) for k, n in config.AI_LIMITS.items()}
+def ai_left(c, uid: int, day: date) -> int:
+    r = c.execute("""SELECT ai_limit - coalesce((SELECT n FROM ai_usage WHERE user_id = users.id AND day = %s
+                     AND kind = 'text'), 0) AS n FROM users WHERE id = %s""", (day, uid)).fetchone()
+    return max(0, r["n"])
 
 
 def found(row):
@@ -236,7 +224,7 @@ def state(c, uid: int) -> dict:
     today = today_of(u)
     q = lambda sql: c.execute(sql, (uid,)).fetchall()
     return {
-        "today": today.isoformat(), "ready": u["ready"], "username": u["username"],
+        "today": today.isoformat(), "ready": u["ready"], "email": u["email"],
         "p": {"name": u["name"], "gen": u["gender"], "yob": u["birth_year"], "h": u["height"], "w": u["weight"],
               "act": u["activity"], "goal": u["goal"], "start": u["day_start"]},
         "t": targets_of(u), "days": days_between(c, uid, today - timedelta(days=RECENT_DAYS), today),
@@ -246,7 +234,7 @@ def state(c, uid: int) -> dict:
               for r in q("SELECT day, kg FROM weights WHERE user_id = %s ORDER BY day")],
         "rem": {r["kind"]: {"hour": r["hour"], "minute": r["minute"], "weekday": r["weekday"]}
                 for r in q("SELECT kind, hour, minute, weekday FROM reminders WHERE user_id = %s")},
-        "ai": ai_left(c, uid, today), "limits": config.AI_LIMITS, "aiOn": bool(config.XAI_API_KEY),
+        "ai": ai_left(c, uid, today), "aiLimit": u["ai_limit"], "aiOn": bool(config.XAI_API_KEY) and u["ai_on"],
         "pushKey": push.public_key(),
         "reports": {r["month"].isoformat(): r["body"]
                     for r in q("SELECT month, body FROM reports WHERE user_id = %s ORDER BY month DESC LIMIT 3")},
@@ -254,59 +242,39 @@ def state(c, uid: int) -> dict:
 
 
 # ---------- الحساب ----------
-@app.get("/api/config")
-def public_config():
-    return {"signupCode": bool(config.SIGNUP_CODE)}
+@app.post("/api/google/start")
+def google_start(response: Response):
+    """يرجع رابط جوجل، ويحفظ في المتصفح رمز نتأكد منه لما يرجع."""
+    if not google.ready():
+        raise HTTPException(503, "الدخول بجوجل غير مفعّل. ناقص مفتاح جوجل في السيرفر.")
+    flow = secrets.token_urlsafe(24)
+    response.set_cookie(auth.FLOW, flow, max_age=600, httponly=True, samesite="lax", secure=config.COOKIE_SECURE,
+                        path="/api/google")
+    return {"url": google.login_url(flow)}
 
 
-def new_account(request: Request, code_key: str):
-    key = f"{code_key}:{auth.client_ip(request)}"
-    auth.throttle(key)
-    return key
+@app.get(google.CALLBACK)
+def google_callback(request: Request, state: str = "", code: str = ""):
+    """جوجل يرجّع المستخدم هنا. أي مشكلة ترجع لصفحة الدخول مع سببها."""
+    def back(why=""):
+        r = RedirectResponse(f"/?login={why}" if why else "/", 303)
+        r.delete_cookie(auth.FLOW, path="/api/google")
+        return r
 
-
-@app.post("/api/register", status_code=201)
-def register(b: Register, request: Request, response: Response):
-    key = new_account(request, "reg")
-    if config.SIGNUP_CODE and b.code.strip() != config.SIGNUP_CODE:
-        auth.failed(key)
-        raise HTTPException(403, "رمز الدعوة غلط.")
+    flow = request.cookies.get(auth.FLOW, "")
+    if not flow or not auth.same(flow, state):
+        return back("expired")
+    if not code:
+        return back("cancelled")
+    try:
+        g = google.account(code)
+    except google.GoogleError as e:
+        log.warning("google login: %s", e)
+        return back("failed")
     with db.tx() as c:
-        u = c.execute("""INSERT INTO users (username, password_hash) VALUES (%s, %s)
-                         ON CONFLICT (username) DO NOTHING RETURNING id""",
-                      (b.username, auth.hash_password(b.password))).fetchone()
-        if not u:
-            raise HTTPException(409, "اسم المستخدم مأخوذ. جرّب غيره.")
-        auth.start_session(c, u["id"], response)
-        return state(c, u["id"])
-
-
-@app.post("/api/claim")
-def claim(b: Register, request: Request, response: Response):
-    """يربط حساب البوت بحساب الموقع برمز لمرة وحدة."""
-    key = new_account(request, "claim")
-    with db.tx() as c:
-        row = c.execute("SELECT user_id FROM claim_codes WHERE code_hash = %s AND expires_at > now()",
-                        (auth.sha(b.code.strip().upper()),)).fetchone()
-        if not row:
-            auth.failed(key)
-            raise HTTPException(403, "الرمز غلط أو انتهت مدته.")
-        if c.execute("SELECT 1 FROM users WHERE username = %s AND id <> %s", (b.username, row["user_id"])).fetchone():
-            raise HTTPException(409, "اسم المستخدم مأخوذ. جرّب غيره.")
-        c.execute("UPDATE users SET username = %s, password_hash = %s WHERE id = %s",
-                  (b.username, auth.hash_password(b.password), row["user_id"]))
-        c.execute("DELETE FROM claim_codes WHERE user_id = %s", (row["user_id"],))
-        c.execute("DELETE FROM sessions WHERE user_id = %s", (row["user_id"],))
-        auth.start_session(c, row["user_id"], response)
-        return state(c, row["user_id"])
-
-
-@app.post("/api/login")
-def login(b: Login, request: Request, response: Response):
-    uid = auth.login(b.username, b.password, request)
-    with db.tx() as c:
-        auth.start_session(c, uid, response)
-        return state(c, uid)
+        r = back()
+        auth.start_session(c, auth.google_user(c, g), r)
+    return r
 
 
 @app.post("/api/logout", status_code=204)
@@ -315,13 +283,6 @@ def logout(request: Request, response: Response):
     if token:
         with db.tx() as c:
             c.execute("DELETE FROM sessions WHERE token_hash = %s", (auth.sha(token),))
-    response.delete_cookie(auth.COOKIE, path="/")
-
-
-@app.delete("/api/account", status_code=204)
-def delete_account(response: Response, u=User):
-    with db.tx() as c:
-        c.execute("DELETE FROM users WHERE id = %s", (u["id"],))
     response.delete_cookie(auth.COOKIE, path="/")
 
 
@@ -486,23 +447,34 @@ AI_TEXT = {"off": "الذكاء غير مفعّل. تأكد من مفتاح xAI 
 
 
 def run_ai(u, kind: str, work):
-    """يحجز محاولة قبل الاتصال، ويرجعها لو فشل."""
+    """يحجز محاولة قبل الاتصال ويرجعها لو فشل، ويسجل التكلفة في الحالتين."""
+    if not u["ai_on"]:
+        raise HTTPException(403, "الذكاء غير مفتوح لحسابك.")
     day = today_of(u)
     with db.tx() as c:
-        ok = c.execute("""INSERT INTO ai_usage VALUES (%s,%s,%s,1) ON CONFLICT (user_id, day, kind)
+        ok = c.execute("""INSERT INTO ai_usage SELECT %s, %s, 'text', 1 WHERE %s > 0 ON CONFLICT (user_id, day, kind)
                           DO UPDATE SET n = ai_usage.n + 1 WHERE ai_usage.n < %s RETURNING n""",
-                       (u["id"], day, kind, config.AI_LIMITS[kind])).fetchone()
+                       (u["id"], day, u["ai_limit"], u["ai_limit"])).fetchone()
     if not ok:
         raise HTTPException(429, "خلص حدك اليومي من الذكاء. سجّل يدوي، أو ارجع بكرة.")
+    calls = []
+    token = ai.billed.set(calls)
     try:
         result = work()
     except Exception as e:
         with db.tx() as c:
-            c.execute("UPDATE ai_usage SET n = n - 1 WHERE user_id=%s AND day=%s AND kind=%s AND n > 0",
-                      (u["id"], day, kind))
+            c.execute("UPDATE ai_usage SET n = n - 1 WHERE user_id=%s AND day=%s AND kind='text' AND n > 0",
+                      (u["id"], day))
         if isinstance(e, ai.AIError):
             raise HTTPException(502, AI_TEXT[e.code])
         raise
+    finally:
+        ai.billed.reset(token)
+        with db.tx() as c:
+            for x in calls:
+                c.execute("""INSERT INTO ai_calls (user_id, kind, model, tokens_in, tokens_out, cost_ticks)
+                             VALUES (%s,%s,%s,%s,%s,%s)""",
+                          (u["id"], kind, x["model"], x["tokens_in"], x["tokens_out"], x["cost_ticks"]))
     with db.tx() as c:
         return {**result, "left": ai_left(c, u["id"], day)}
 
@@ -521,25 +493,12 @@ def ai_chat(b: Chat, u=User):
     t = targets_of(u)
     ctx = (f"Left for today: {t['cal'] - s['cal']:.0f} kcal, {t['p'] - s['p']:.0f} g protein, {t['f'] - s['f']:.0f} g "
            f"fat, {t['c'] - s['c']:.0f} g carbs. Goal: {GOAL_AR.get(u['goal'], '')}.")
-    return run_ai(u, "text", lambda: ai.chat([m.model_dump() for m in b.messages], ctx))
+    return run_ai(u, "chat", lambda: ai.chat([m.model_dump() for m in b.messages], ctx))
 
 
 @app.post("/api/ai/fill")
 def ai_fill(b: Fill, u=User):
-    return run_ai(u, "text", lambda: ai.fill(b.text, b.per100))
-
-
-@app.post("/api/ai/label")
-async def ai_label(request: Request, u=User):
-    data = bytearray()
-    async for chunk in request.stream():
-        data += chunk
-        if len(data) > PHOTO_MAX:
-            raise HTTPException(413, "الصورة كبيرة. جرّب أصغر من 6 ميجا.")
-    mime = "image/jpeg" if data[:3] == b"\xff\xd8\xff" else "image/png" if data[:8] == b"\x89PNG\r\n\x1a\n" else None
-    if not mime:
-        raise HTTPException(422, "أرسل صورة JPG أو PNG.")
-    return await run_in_threadpool(run_ai, u, "photo", lambda: ai.label(bytes(data), mime))
+    return run_ai(u, "fill", lambda: ai.fill(b.text, b.per100))
 
 
 def month_facts(c, u) -> tuple[date, str]:
@@ -586,7 +545,7 @@ def ai_report(u=User):
                       (u["id"], month, body))
         return {"month": month.isoformat(), "body": body}
 
-    return run_ai(u, "text", work)
+    return run_ai(u, "report", work)
 
 
 # ---------- التصدير ----------

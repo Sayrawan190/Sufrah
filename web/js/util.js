@@ -35,7 +35,6 @@ const ICONS = {
   down: '<path d="M6 9l6 6 6-6"/>',
   back: '<path d="M9 5l7 7-7 7"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
-  cam: '<path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.5"/>',
   chat: '<path d="M4 5h16v11H10l-5 4v-4H4z"/>',
   bowl: '<path d="M3 11h18c0 5-4 8-9 8s-9-3-9-8zM8 7c0-2 2-2 2-4M14 7c0-2 2-2 2-4"/>',
   scale: '<path d="M12 4v16M6 20h12M5 7h14M5 7l-3 7h6zM19 7l-3 7h6z"/>',

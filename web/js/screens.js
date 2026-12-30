@@ -36,20 +36,15 @@ const notes = (s, t) => {
 /* ---------- حساب الكمية والمعاينة ---------- */
 export const amount = () => {
   const k = ui.pick, a = num(ui.f.amt) || 0;
-  let v = k.v, x = a, g = 0, desc = '';
+  const v = k.v;
+  let x = a, g, desc;
   if (k.t === 'item') {
     g = k.u === 'g' ? a : a * v.s; x = g / 100;
     desc = k.u === 'g' ? `${f1(a)} جم` : `${f1(a)} حصة (${f0(g)} جم)`;
-  } else if (k.t === 'meal') {
-    desc = a === 1 ? v.desc : `${f1(a)} × ${v.desc || 'الوجبة'}`; g = (v.g || 0) * a;
   } else {
-    const q = (i) => num(ui.f[i]) || 0, s = q('s');
-    v = { cal: q('cal'), p: q('p'), f: q('f'), c: q('c') };
-    g = k.u === 'g' ? a : a * s;
-    x = k.b === '100' ? g / 100 : k.u === 's' ? a : s ? a / s : 0;
-    desc = k.u === 'g' ? `${f1(a)} جم` : `${f1(a)} حصة`;
+    desc = a === 1 ? v.desc : `${f1(a)} × ${v.desc || 'الوجبة'}`; g = (v.g || 0) * a;
   }
-  return { name: k.t === 'photo' ? (ui.f.name || '').trim() : v.name, desc: desc.slice(0, 300), cal: r1(v.cal * x), p: r1(v.p * x), f: r1(v.f * x), c: r1(v.c * x), g: r1(g) };
+  return { name: v.name, desc: desc.slice(0, 300), cal: r1(v.cal * x), p: r1(v.p * x), f: r1(v.f * x), c: r1(v.c * x), g: r1(g) };
 };
 export const formVals = () => {
   const q = (i) => num(ui.f[i]) || 0;
@@ -75,10 +70,10 @@ export const savedList = (k, adding) => {
   return `<ul class="l">${xs.map((x) => `<li><button class="r" data-a="${adding ? 'pick' : 'editSaved'}" data-k="${k}" data-v="${x.id}"><span><b>${esc(x.name)}</b><small>${it ? `لكل 100 جم، الحصة ${f0(x.s)} جم. ` : x.desc ? `${esc(x.desc)}. ` : ''}${macros(x)}</small></span><b>${f0(x.cal)}</b></button>${adding ? (it ? '' : `<button class="b s" data-a="eatMeal" data-v="${x.id}" aria-label="حط ${esc(x.name)} في الصحن">حطها</button>`) : holdX('delSaved', x.id, x.name, `data-k="${k}"`)}</li>`).join('')}</ul>`;
 };
 const search = (k) => (D[k].length > 4 ? `<div class="f"><label for="q">ابحث بالاسم</label><input type="text" id="q" value="${esc(ui.f.q || '')}" autocomplete="off"></div>` : '');
-const aiLeft = (k, w) => `<p class="dim">باقي لك ${D.ai[k]} من ${D.limits[k]} ${w} اليوم.</p>`;
+const aiLeft = () => `<p class="dim">باقي لك ${D.ai} من ${D.aiLimit} مرات اليوم.</p>`;
 
 /* ---------- التسجيل الأول ---------- */
-export const STEPS = [['name', 'اسمك'], ['yob', 'ميلادك'], ['h', 'طولك'], ['w', 'وزنك'], ['gen', 'الجنس'], ['act', 'نشاطك'], ['goal', 'هدفك'], ['start', 'بداية يومك'], ['t', 'أهدافك']];
+export const STEPS = [['name', 'اسمك'], ['gen', 'الجنس'], ['yob', 'ميلادك'], ['h', 'طولك'], ['w', 'وزنك'], ['act', 'نشاطك'], ['goal', 'هدفك'], ['start', 'بداية يومك'], ['t', 'أهدافك']];
 const DAY_HINT = '<p class="dim">لو اخترت 4 صباحًا، أكل الساعة 2 بعد نص الليل ينحسب على اليوم اللي قبله.</p>';
 
 /* ---------- التقدم ---------- */
@@ -120,7 +115,7 @@ const TAB = {
   month() {
     const m = lastMonth(), nm = fd(m.a, { month: 'long' }), rep = D.reports[m.a];
     if (m.rate < 65) return info(`سجلت ${m.ds.length} يوم من ${m.N} في ${nm} (${m.rate}%). نحتاج 65% على الأقل عشان يطلع تقرير دقيق.`);
-    return `<div class="grade"><span>التزامك في ${nm}</span><b>${m.ds.length} من ${m.N} يوم</b>${m.rate}% من الشهر مسجل</div>${rep ? `<div class="note info rep">${esc(rep)}</div>` : ''}${problem()}${ui.busy ? steam('يكتب التقرير') : B(rep ? 'اكتبه من جديد' : 'اكتب لي تقرير الشهر', 'report', '', rep ? 'o' : '')}<section><h3>أكثر وجبات أخذت من سعراتك</h3>${m.top.map((x) => `<div class="top5"><div><span>${esc(x.name)} <span class="dim">${x.n} ${x.n > 10 ? 'مرة' : 'مرات'}</span></span><b>${f0(x.cal)}</b></div><div class="bar"><i style="width:${x.cal / m.top[0].cal * 100}%"></i></div></div>`).join('')}</section>`;
+    return `<div class="grade"><span>التزامك في ${nm}</span><b>${m.ds.length} من ${m.N} يوم</b>${m.rate}% من الشهر مسجل</div>${rep ? `<div class="note info rep">${esc(rep)}</div>` : ''}${problem()}${!D.aiOn ? '' : ui.busy ? steam('يكتب التقرير') : B(rep ? 'اكتبه من جديد' : 'اكتب لي تقرير الشهر', 'report', '', rep ? 'o' : '')}<section><h3>أكثر وجبات أخذت من سعراتك</h3>${m.top.map((x) => `<div class="top5"><div><span>${esc(x.name)} <span class="dim">${x.n} ${x.n > 10 ? 'مرة' : 'مرات'}</span></span><b>${f0(x.cal)}</b></div><div class="bar"><i style="width:${x.cal / m.top[0].cal * 100}%"></i></div></div>`).join('')}</section>`;
   },
 };
 
@@ -134,15 +129,12 @@ export const timeDialog = ({ k, h, m, pm, wd }) => {
   ${seg('tmHalf', pm ? 'pm' : 'am', [['am', 'صباحًا AM'], ['pm', 'مساءً PM']])}<div class="er" id="tme" role="alert" hidden></div>${B('احفظ الوقت', 'tmSave')}${B('رجوع', 'close', '', 'o')}`;
 };
 
+const GOOGLE = '<svg viewBox="0 0 48 48" width="24" height="24" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>';
+
 /* ---------- الشاشات ---------- */
 export const S = {
-  auth() {
-    const m = ui.auth, T = { login: ['هلا فيك', 'ادخل', 'login'], register: ['حساب جديد', 'أنشئ حسابي', 'register'], claim: ['اربط حسابك في البوت', 'اربط حسابي', 'claim'] }[m];
-    return `${head(T[0])}${m === 'claim' ? '<p>أدخل الرمز اللي طلع لك من السيرفر، واختر اسم مستخدم وكلمة مرور. سجلك القديم كله بيكون هنا.</p>' : ''}
-    ${m === 'claim' || (m === 'register' && ui.needCode) ? inp('code', m === 'claim' ? 'رمز الربط' : 'رمز الدعوة', { t: 1, ltr: 1 }) : ''}
-    ${inp('username', 'اسم المستخدم', { t: 1, ltr: 1, ac: 'username', h: m === 'login' ? '' : 'حروف إنجليزية وأرقام' })}${inp('password', 'كلمة المرور', { t: 1, ltr: 1, type: 'password', ac: m === 'login' ? 'current-password' : 'new-password', h: m === 'login' ? '' : '8 خانات أو أكثر' })}
-    ${problem()}${B(T[1], T[2])}${m === 'login' ? `${B('حساب جديد', 'authTab', 'register', 'o')}${B('عندي حساب في البوت', 'authTab', 'claim', 'o')}` : B('عندي حساب، أبغى أدخل', 'authTab', 'login', 'o')}`;
-  },
+  auth: () => `${head('هلا فيك')}<p>ادخل بحسابك في جوجل. لو هذي أول مرة، ينفتح لك حساب جديد على طول.</p>
+    ${problem()}<button class="b o google" data-a="google">${GOOGLE}<span>الدخول بحساب جوجل</span></button>`,
   start() {
     const k = STEPS[ui.step][0], choose = (os) => `<div class="stack">${os.map(([v, t, s]) => `<button class="b o" data-a="obSet" data-v="${v}">${t}${s ? `<small>${s}</small>` : ''}</button>`).join('')}</div>`;
     const Q = {
@@ -152,7 +144,7 @@ export const S = {
       start: () => ['متى يبدأ يومك الغذائي؟', sel('start', 'الساعة', HOURS, ui.f.start ?? 4) + DAY_HINT],
       t: () => { const c = calcTargets(ui.ob); return ['كيف نحدد أهدافك؟', `<div class="grade"><span>حسبتها لك من معلوماتك</span><b>${f0(c.cal)} سعرة</b>${macros(c)}</div>${problem()}${B('اعتمدها وابدأ', 'obAuto')}<h3>أو اكتبها بنفسك</h3>${macroFields()}${B('ابدأ بأرقامي', 'obManual', '', 'o')}`]; },
     }[k]();
-    return `${head(Q[0])}${Q[1]}${['name', 'yob', 'h', 'w', 'start'].includes(k) ? B('التالي', 'obNext') : ''}${ui.step ? B('السؤال السابق', 'obBack', '', 'o') : B(D.ready ? 'إلغاء' : 'تسجيل خروج', D.ready ? 'obCancel' : 'logout', '', 'o')}`;
+    return `${head(Q[0])}${Q[1]}${['name', 'yob', 'h', 'w', 'start'].includes(k) ? B('التالي', 'obNext') : ''}${ui.step ? B('السؤال السابق', 'obBack', '', 'o') : B('تسجيل خروج', 'logout', '', 'o')}`;
   },
   today() {
     const x = peek(), s = tot(x.e), n = notes(s, D.t), fr = frequent();
@@ -164,18 +156,17 @@ export const S = {
     return `${head('وش نحط في الصحن؟')}<div class="pick">
     <button data-a="go" data-v="meals">${icon('bowl', 32)}<b>وجبة دائمة</b><small>${D.meals.length} محفوظة</small></button>
     <button data-a="go" data-v="items">${icon('scale', 32)}<b>صنف دائم</b><small>بالجرام أو الحصة، ${D.items.length} محفوظ</small></button>
-    <button class="big" data-a="go" data-v="ai">${icon('chat', 32)}<b>قل للذكاء وش أكلت</b><small>اكتبها بكلامك، بالجرامات أو بدونها، ويحسبها لك</small></button>
-    <button data-a="form" data-v="today">${icon('pen', 32)}<b>وجبة جديدة</b><small>تكتب معلوماتها كاملة</small></button>
-    <button data-a="go" data-v="photo">${icon('cam', 32)}<b>صوّر الملصق</b><small>جدول القيم على المنتج</small></button></div>
+    <button class="wide" data-a="form" data-v="today">${icon('pen', 32)}<b>وجبة جديدة</b><small>تكتب معلوماتها كاملة</small></button>
+    ${D.aiOn ? `<button class="big" data-a="go" data-v="ai">${icon('chat', 32)}<b>قل للذكاء وش أكلت</b><small>اكتبها بكلامك، بالجرامات أو بدونها، ويحسبها لك</small></button>` : ''}</div>
     <h3>ما هي محفوظة عندك؟</h3><div class="two">${B('احفظ وجبة دائمة', 'form', 'meal', 'o')}${B('احفظ صنف دائم', 'form', 'item', 'o')}</div>`;
   },
   meals: () => `${head('وجباتي الدائمة', 'add', addB('جديدة', 'meal'))}${search('meals')}<p class="dim">اضغط الاسم لو تبغى نص الكمية أو ضعفها.</p><div id="lst">${savedList('meals', true)}</div>`,
   items: () => `${head('أصنافي الدائمة', 'add', addB('جديد', 'item'))}${search('items')}<div id="lst">${savedList('items', true)}</div>`,
   pick() {
-    const k = ui.pick, ph = k.t === 'photo';
-    return `${head(ph ? 'راجع أرقام الملصق' : k.v.name, { item: 'items', meal: 'meals', photo: 'photo' }[k.t])}${ph ? `${inp('name', 'اسم المنتج', { t: 1, ph: 'مثال: جرانولا' })}<div class="f"><b>الأرقام المكتوبة محسوبة على</b>${seg('basis', k.b, [['serv', 'حصة'], ['100', '100 جم']])}</div>${macroFields()}${inp('s', 'حجم الحصة بالجرام', { h: 'لازم إذا بتحسب بالجرام أو بتحفظه صنف دائم' })}` : `<p class="dim">${k.t === 'item' ? `${f0(k.v.cal)} سعرة لكل 100 جم، والحصة ${f0(k.v.s)} جم` : esc(k.v.desc)}</p>`}
+    const k = ui.pick;
+    return `${head(k.v.name, { item: 'items', meal: 'meals' }[k.t])}<p class="dim">${k.t === 'item' ? `${f0(k.v.cal)} سعرة لكل 100 جم، والحصة ${f0(k.v.s)} جم` : esc(k.v.desc)}</p>
     <div class="f"><b>كم أكلت؟</b>${k.t === 'meal' ? '' : seg('unit', k.u, [['s', 'بالحصة'], ['g', 'بالجرام']])}</div><div class="amt"><button data-a="step" data-v="1" aria-label="زد">+</button><input type="text" id="amt" inputmode="decimal" aria-label="الكمية" value="${esc(ui.f.amt)}"><button data-a="step" data-v="-1" aria-label="أنقص">−</button></div>
-    ${k.u === 's' ? `<div class="chips wrap">${[[0.5, 'نص'], [1, 'وحدة'], [1.5, 'وحدة ونص'], [2, 'ثنتين']].map(([n, t]) => B(t, 'amt', n, 'o s')).join('')}</div>` : ''}<div id="live">${live()}</div>${ui.er.amt ? `<div class="er">${ui.er.amt}</div>` : ''}${problem()}${B('حط في الصحن', 'eatPick')}${ph ? B('احفظه صنف دائم', 'photoItem', '', 'o') : ''}`;
+    ${k.u === 's' ? `<div class="chips wrap">${[[0.5, 'نص'], [1, 'وحدة'], [1.5, 'وحدة ونص'], [2, 'ثنتين']].map(([n, t]) => B(t, 'amt', n, 'o s')).join('')}</div>` : ''}<div id="live">${live()}</div>${ui.er.amt ? `<div class="er">${ui.er.amt}</div>` : ''}${problem()}${B('حط في الصحن', 'eatPick')}`;
   },
   form() {
     const k = ui.k, it = k.startsWith('item'), K = KIND[k];
@@ -186,13 +177,12 @@ export const S = {
     ${k === 'today' || k === 'meal' ? `<label class="ck"><input type="checkbox" id="also" ${ui.f.also ? 'checked' : ''}>${k === 'today' ? 'احفظها بعد في وجباتي الدائمة' : 'وحطها في صحن اليوم الحين'}</label>` : ''}${B(K[1], 'saveForm')}${k.endsWith('E') ? holdB('احذف', 'delFromForm', 800) : ''}`;
   },
   ai() {
-    return `${head('قل للذكاء وش أكلت', 'add')}${D.aiOn ? '' : `<p class="note bad">الذكاء غير مفعّل. حط مفتاح xAI في ملف ‎.env‎ وشغّل السيرفر من جديد.</p>`}<div class="msg">اكتب وجبتك بكلامك وأحسبها. ولو فيه شيء مو مضبوط، قل لي وأعدله. تقدر تسألني بعد وش تاكل بالباقي.</div>
+    return `${head('قل للذكاء وش أكلت', 'add')}<div class="msg">اكتب وجبتك بكلامك وأحسبها. ولو فيه شيء مو مضبوط، قل لي وأعدله. تقدر تسألني بعد وش تاكل بالباقي.</div>
     ${ui.chat.map((m, i) => `<div class="msg ${m.r === 'u' ? 'u' : ''}">${esc(m.t)}</div>${m.meal ? `<div class="card"><h3>${esc(m.meal.name)}</h3>${m.meal.items.length ? `<ul>${m.meal.items.map((x) => `<li><span>${esc(x.name)}${x.grams ? ` <span class="dim">${f0(x.grams)} جم</span>` : ''}</span><b>${f0(x.cal)}</b></li>`).join('')}</ul>` : ''}${threeTiles(m.meal)}<p class="sum"><b>${f0(m.meal.cal)}</b> سعرة تقريبًا</p>${m.used ? info('انحطت في الصحن.') : B('حط في الصحن', 'eatAI', i)}<div class="two">${B('عدّل الأرقام', 'editAI', i, 'o s')}${B('احفظها دائمة', 'keepAI', i, 'o s')}</div></div>` : ''}`).join('')}
     ${ui.busy ? `${steam('يحسب')}${B('أوقف', 'stop', '', 'o s')}` : ''}${ui.chat.at(-1)?.err ? B('سجّلها يدوي', 'form', 'today', 'o') : ''}
     ${ui.chat.length ? '' : `<div class="chips wrap">${['دجاج مشوي 150 جرام مع رز 200 جرام وملعقة زيت زيتون', 'ساندوتش دجاج مع خس ومايونيز لايت بخبز شامي', 'وش آكل بالباقي لي اليوم؟'].map((t) => B(t, 'say', t, 'o s')).join('')}</div>`}
-    ${aiLeft('text', 'مرات')}<form id="comp"><textarea id="msg" rows="1" maxlength="600" aria-label="وش أكلت؟" placeholder="وش أكلت؟">${esc(ui.f.msg || '')}</textarea><button class="b" ${ui.busy ? 'disabled' : ''}>أرسل</button></form>`;
+    ${aiLeft()}<form id="comp"><textarea id="msg" rows="1" maxlength="600" aria-label="وش أكلت؟" placeholder="وش أكلت؟">${esc(ui.f.msg || '')}</textarea><button class="b" ${ui.busy ? 'disabled' : ''}>أرسل</button></form>`;
   },
-  photo: () => `${head('صوّر الملصق', 'add')}<p>صوّر جدول القيم الغذائية اللي على المنتج. خلّ الصورة قريبة وواضحة وبدون انعكاس.</p>${ui.img ? `<div class="scan ${ui.busy ? 'on' : ''}"><img src="${ui.img}" alt="الصورة المختارة"></div>` : ''}${ui.busy ? `${steam('يقرأ الأرقام من الصورة')}${B('أوقف', 'stop', '', 'o')}` : `<label class="b file">صوّر أو اختر صورة<input type="file" id="file" accept="image/*"></label>`}${problem()}${B('اكتب الأرقام بنفسك', 'photoManual', '', 'o')}${aiLeft('photo', 'صور')}`,
   foods() {
     const k = ui.lib;
     return `${head('أكلاتي', '', k === 'meals' ? addB('وجبة دائمة', 'meal') : addB('صنف دائم', 'item'))}${seg('libTab', k, [['meals', 'وجبات'], ['items', 'أصناف']])}<p class="dim">${k === 'meals' ? 'وجبة كاملة بسعراتها، تضيفها مثل ما هي.' : 'شيء تاكله بكميات مختلفة، تحفظ قيم 100 جم منه.'}</p>${search(k)}<div id="lst">${savedList(k)}</div>`;
@@ -205,7 +195,7 @@ export const S = {
   me() {
     const p = D.p, R = (a, b) => `<div class="row"><span>${a}</span><b>${b}</b></div>`;
     return `${head('حسابي')}<div class="grade"><span>هدفك اليومي</span><b>${f0(D.t.cal)} سعرة</b>${macros(D.t)}</div>${B('عدّل السعرات والماكروز', 'go', 'targets', 'o')}<section>${R('الاسم', esc(p.name))}${R('الجنس', GENDER[p.gen])}${R('سنة الميلاد', p.yob)}${R('الطول', `${p.h} سم`)}${R('الوزن', `${f1(p.w)} كجم`)}${R('النشاط', ACT[p.act][0])}${R('الهدف', GOAL[p.goal])}${R('بداية اليوم الغذائي', hr(p.start))}</section>${B('عدّل معلوماتي', 'go', 'profile', 'o')}${B('التذكيرات', 'go', 'reminders', 'o')}${B('تصدير البيانات', 'go', 'export', 'o')}<a class="b o" href="https://x.com/sayrawan2" target="_blank" rel="noopener">المساعدة والدعم</a>
-    <h3>الحساب</h3><p class="dim">داخل باسم ${esc(D.username)}</p><div class="two">${B('أعد التسجيل من البداية', 'restart', '', 'o s')}${B('تسجيل خروج', 'logout', '', 'o s')}</div>${holdB('احذف حسابي', 'delAccount', 3000)}<p class="dim">استمر بالضغط 3 ثواني. تنحذف كل وجباتك وأوزانك وأكلاتك نهائيًا، وما تقدر ترجعها.</p>`;
+    <h3>الحساب</h3>${D.email ? `<p class="dim">داخل بحساب جوجل ${esc(D.email)}</p>` : ''}${B('تسجيل خروج', 'logout', '', 'o')}`;
   },
   export: () => `${head('تصدير البيانات', 'me')}<p>ملفات Excel فيها كل بياناتك من أول يوم.</p>
     <a class="b o" href="/api/export/history.xlsx" download>السجل اليومي<small>السعرات والماكروز لكل يوم مع هدفه</small></a>

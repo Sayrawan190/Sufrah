@@ -10,21 +10,7 @@ from . import config, db
 
 COOKIE = "sufrah"
 SESSION_DAYS = 90
-_SCRYPT = {"n": 2**15, "r": 8, "p": 1, "maxmem": 64 * 1024 * 1024, "dklen": 32}
-
-
-def hash_password(password: str) -> str:
-    salt = secrets.token_bytes(16)
-    return f"{salt.hex()}${hashlib.scrypt(password.encode(), salt=salt, **_SCRYPT).hex()}"
-
-
-def check_password(password: str, stored: str) -> bool:
-    salt, digest = stored.split("$")
-    got = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), **_SCRYPT).hex()
-    return hmac.compare_digest(got, digest)
-
-
-_DUMMY = hash_password("x")
+FLOW = "sufrah_google"  # يعيش بين الضغط على الزر والرجوع من جوجل
 
 
 def sha(value: str) -> str:
@@ -53,16 +39,21 @@ def client_ip(request: Request) -> str:
     return request.client.host if request.client else "?"
 
 
-def login(username: str, password: str, request: Request) -> int:
-    keys = (f"u:{username}", f"ip:{client_ip(request)}")
-    for k in keys:
-        throttle(k)
-    with db.tx() as c:
-        u = c.execute("SELECT id, password_hash FROM users WHERE username = %s", (username,)).fetchone()
-    ok = check_password(password, u["password_hash"] if u else _DUMMY)
-    if not (u and ok):
-        failed(*keys)
-        raise HTTPException(401, "اسم المستخدم أو كلمة المرور غلط.")
+def same(a: str, b: str) -> bool:
+    return hmac.compare_digest(a.encode(), b.encode())
+
+
+def google_user(conn, g: dict) -> int:
+    """يرجع صاحب حساب جوجل، أو ينشئ له حساب."""
+    u = conn.execute("UPDATE users SET email = %s WHERE google_sub = %s RETURNING id", (g["email"], g["sub"])).fetchone()
+    if not u and g["email"]:  # حساب قديم انحط له البريد يدوي في القاعدة
+        u = conn.execute("""UPDATE users SET google_sub = %s WHERE id = (
+                                SELECT id FROM users WHERE lower(email) = %s AND google_sub IS NULL ORDER BY id LIMIT 1)
+                            RETURNING id""", (g["sub"], g["email"])).fetchone()
+    if not u:
+        u = conn.execute("""INSERT INTO users (google_sub, email, name) VALUES (%s, %s, %s)
+                            ON CONFLICT (google_sub) DO UPDATE SET email = EXCLUDED.email RETURNING id""",
+                         (g["sub"], g["email"], g["name"])).fetchone()
     return u["id"]
 
 
@@ -80,6 +71,9 @@ def current_user(sufrah: str | None = Cookie(None)) -> dict:
         with db.tx() as c:
             u = c.execute("""SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id
                              WHERE s.token_hash = %s AND s.expires_at > now()""", (sha(sufrah),)).fetchone()
+            if u:
+                c.execute("""UPDATE users SET last_seen = now() WHERE id = %s
+                             AND (last_seen IS NULL OR last_seen < now() - interval '10 minutes')""", (u["id"],))
         if u:
             return u
     raise HTTPException(401, "سجّل دخولك أول.")

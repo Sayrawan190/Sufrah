@@ -1,7 +1,7 @@
 CREATE TABLE IF NOT EXISTS users (
     id             bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    username       text UNIQUE,
-    password_hash  text,
+    google_sub     text UNIQUE,                 -- رقم حساب جوجل، ثابت حتى لو تغيّر البريد
+    email          text,
     legacy_chat_id bigint UNIQUE,               -- رقم المستخدم في بوت تليجرام
     name           text NOT NULL DEFAULT '',
     gender         text CHECK (gender IN ('male', 'female')),
@@ -20,19 +20,21 @@ CREATE TABLE IF NOT EXISTS users (
     created_at     timestamptz NOT NULL DEFAULT now()
 );
 
+-- للقواعد اللي انعملت قبل الدخول بجوجل
+ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub text UNIQUE;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email text;
+
+-- الذكاء مقفل لكل مستخدم لين ينفتح له من لوحة التحكم. ai_limit: كم مرة في اليوم
+ALTER TABLE users ADD COLUMN IF NOT EXISTS ai_on boolean NOT NULL DEFAULT false;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS ai_limit int NOT NULL DEFAULT 5 CHECK (ai_limit BETWEEN 0 AND 1000);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen timestamptz;
+
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash text PRIMARY KEY,
     user_id    bigint NOT NULL REFERENCES users ON DELETE CASCADE,
     expires_at timestamptz NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id);
-
--- رمز لمرة وحدة يربط حساب البوت القديم بحساب الموقع
-CREATE TABLE IF NOT EXISTS claim_codes (
-    code_hash  text PRIMARY KEY,
-    user_id    bigint NOT NULL REFERENCES users ON DELETE CASCADE,
-    expires_at timestamptz NOT NULL
-);
 
 -- هدف كل يوم ينحفظ معه، فتغيير الهدف ما يغيّر الأيام السابقة
 CREATE TABLE IF NOT EXISTS days (
@@ -125,6 +127,19 @@ CREATE TABLE IF NOT EXISTS ai_usage (
     n       int NOT NULL,
     PRIMARY KEY (user_id, day, kind)
 );
+
+-- كل طلب للذكاء مع تكلفته. cost_ticks من رد xAI: كل 10,000,000,000 = دولار، وفاضي لو ما رجّعها
+CREATE TABLE IF NOT EXISTS ai_calls (
+    id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id    bigint NOT NULL REFERENCES users ON DELETE CASCADE,
+    kind       text NOT NULL,
+    model      text NOT NULL,
+    tokens_in  int NOT NULL DEFAULT 0,
+    tokens_out int NOT NULL DEFAULT 0,
+    cost_ticks bigint,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ai_calls_user ON ai_calls (user_id, created_at);
 
 CREATE TABLE IF NOT EXISTS reports (
     user_id bigint NOT NULL REFERENCES users ON DELETE CASCADE,

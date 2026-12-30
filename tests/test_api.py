@@ -1,13 +1,13 @@
 import io
 from datetime import date, timedelta
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from conftest import ITEM, MEAL, PROFILE
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
-from server import config, db
-from server.claim import make_code
+from server import config, db, google
 from server.main import app
 
 
@@ -16,13 +16,69 @@ def today(c):
 
 
 # ---------- الدخول والحماية ----------
-def test_register_login_logout(new):
-    c = new("Saad")
-    assert c.get("/api/state").json()["username"] == "saad"
+def client():
+    return TestClient(app, headers={"X-Sufrah": "1"})
+
+
+def test_google_login_logout_and_back(new, sign_in):
+    c = new("saad")
+    c.post("/api/entries", json=MEAL)
+    assert c.get("/api/state").json()["email"] == "saad@gmail.com"
     assert c.post("/api/logout").status_code == 204
     assert c.get("/api/state").status_code == 401
-    assert c.post("/api/login", json={"username": "saad", "password": "wrong-one"}).status_code == 401
-    assert c.post("/api/login", json={"username": "SAAD", "password": "password1"}).json()["ready"]
+    # نفس حساب جوجل يرجع لنفس البيانات، حتى لو تغيّر بريده
+    assert sign_in(c, "saad", email="new@gmail.com") == "/"
+    s = c.get("/api/state").json()
+    assert s["ready"] and s["email"] == "new@gmail.com" and len(s["days"][s["today"]]["e"]) == 1
+
+
+def test_name_starts_from_google_then_the_account_page_wins(server, sign_in):
+    c = client()
+    sign_in(c, "saad", name="Saad G")
+    assert c.get("/api/state").json()["p"]["name"] == "Saad G"
+    c.post("/api/onboard", json={"profile": PROFILE})
+    c.put("/api/profile", json={**PROFILE, "name": "أبو فهد"})
+    sign_in(c, "saad", name="Saad G")
+    assert c.get("/api/state").json()["p"]["name"] == "أبو فهد"
+
+
+def test_callback_needs_the_same_browser(server, monkeypatch):
+    monkeypatch.setattr(google, "account", lambda code: pytest.fail("ما المفروض نوصل لجوجل"))
+    get = lambda c, **q: c.get("/api/google/callback", params=q, follow_redirects=False).headers["location"]
+    assert get(client(), state="x", code="ok") == get(client(), state="", code="ok") == "/?login=expired"
+    c = client()
+    c.post("/api/google/start", json={})
+    assert get(c, state="غلط", code="ok") == "/?login=expired"
+    flow = parse_qs(urlparse(c.post("/api/google/start", json={}).json()["url"]).query)["state"][0]
+    assert get(c, state=flow, error="access_denied") == "/?login=cancelled"
+    assert c.get("/api/state").status_code == 401
+
+
+class Reply:
+    def __init__(self, body, ok=True):
+        self.body, self.ok, self.status_code, self.text = body, ok, 200 if ok else 400, str(body)
+
+    def json(self):
+        return self.body
+
+
+def test_google_account_details(monkeypatch):
+    sent = {}
+    monkeypatch.setattr(google.requests, "post", lambda url, data, **k: sent.update(data) or Reply({"access_token": "t"}))
+    info = {"sub": "1", "email": "Saad@Gmail.com", "email_verified": True, "given_name": "سعد", "name": "سعد العلي"}
+    monkeypatch.setattr(google.requests, "get", lambda url, **k: Reply(info))
+    assert google.account("c") == {"sub": "1", "email": "saad@gmail.com", "name": "سعد"}
+    assert sent["code"] == "c" and sent["redirect_uri"] == "http://testserver/api/google/callback"
+    info["email_verified"] = False
+    assert google.account("c")["email"] == ""
+    monkeypatch.setattr(google.requests, "post", lambda url, data, **k: Reply({"error": "invalid_grant"}, ok=False))
+    with pytest.raises(google.GoogleError):
+        google.account("c")
+
+
+def test_missing_google_keys(server, monkeypatch):
+    monkeypatch.setattr(config, "GOOGLE_CLIENT_ID", "")
+    assert client().post("/api/google/start", json={}).status_code == 503
 
 
 def test_logout_kills_the_session_itself(me):
@@ -40,31 +96,9 @@ def test_every_private_route_needs_login(server):
     c = TestClient(app, headers={"X-Sufrah": "1"})
     for m, p, b in [("GET", "state", None), ("GET", "days?before=2026-01-01", None), ("POST", "entries", MEAL),
                     ("POST", "meals", MEAL), ("POST", "items", ITEM), ("DELETE", "items/1", None),
-                    ("DELETE", "account", None), ("GET", "export/history.xlsx", None), ("POST", "ai/report", None),
-                    ("POST", "ai/label", None), ("POST", "weights", {"kg": 80}), ("POST", "push/test", None)]:
+                    ("GET", "export/history.xlsx", None), ("POST", "ai/report", None),
+                    ("POST", "ai/fill", {"text": "موز"}), ("POST", "weights", {"kg": 80}), ("POST", "push/test", None)]:
         assert c.request(m, f"/api/{p}", json=b).status_code == 401, p
-
-
-def test_login_throttle(new):
-    c = new()
-    for _ in range(10):
-        assert c.post("/api/login", json={"username": "saad", "password": "nope"}).status_code == 401
-    assert c.post("/api/login", json={"username": "saad", "password": "password1"}).status_code == 429
-
-
-def test_signup_code(server, monkeypatch):
-    monkeypatch.setattr(config, "SIGNUP_CODE", "secret")
-    c = TestClient(app, headers={"X-Sufrah": "1"})
-    assert c.get("/api/config").json() == {"signupCode": True}
-    b = {"username": "x_1", "password": "password1"}
-    assert c.post("/api/register", json=b).status_code == 403
-    assert c.post("/api/register", json={**b, "code": "secret"}).status_code == 201
-
-
-def test_duplicate_username(new):
-    new("saad")
-    c = TestClient(app, headers={"X-Sufrah": "1"})
-    assert c.post("/api/register", json={"username": "Saad", "password": "password1"}).status_code == 409
 
 
 def test_users_cannot_touch_each_other(new):
@@ -79,26 +113,21 @@ def test_users_cannot_touch_each_other(new):
     assert not o["days"].get(o["today"], {"e": []})["e"] and not o["meals"] and not o["items"]
 
 
-def test_claim_code_links_bot_user_once(server):
-    with db.tx() as c:
-        uid = c.execute("INSERT INTO users (legacy_chat_id, name, ready) VALUES (77, 'قديم', true) RETURNING id").fetchone()["id"]
-        code = make_code(c, 77)
-        assert make_code(c, 78) is None
-    c = TestClient(app, headers={"X-Sufrah": "1"})
-    b = {"username": "old_one", "password": "password1", "code": code.lower()}
-    assert c.post("/api/claim", json={**b, "code": "WRONG"}).status_code == 403
-    assert c.post("/api/claim", json=b).json()["p"]["name"] == "قديم"
-    assert c.post("/api/claim", json=b).status_code == 403
+def test_email_set_by_hand_links_an_old_account(server, sign_in):
     with db.tx() as t:
-        assert t.execute("SELECT username FROM users WHERE id = %s", (uid,)).fetchone()["username"] == "old_one"
+        t.execute("INSERT INTO users (name, email, ready) VALUES ('قديم', 'Old@gmail.com', true)")
+    c, other = client(), client()
+    sign_in(other, "thief", email="")  # بريد غير موثّق ما يربط شيء
+    assert other.get("/api/state").json()["p"]["name"] == "thief"
+    sign_in(c, "old")
+    assert c.get("/api/state").json()["p"]["name"] == "قديم"
+    sign_in(other, "second", email="old@gmail.com")  # انربط خلاص، ما ينربط بحساب جوجل ثاني
+    assert other.get("/api/state").json()["p"]["name"] == "second"
 
 
-def test_delete_account_removes_everything(me):
-    me.post("/api/entries", json=MEAL); me.post("/api/items", json=ITEM); me.post("/api/weights", json={"kg": 80})
-    assert me.delete("/api/account").status_code == 204
-    with db.tx() as c:
-        for t in ("users", "sessions", "days", "entries", "items", "weights"):
-            assert c.execute(f"SELECT count(*) n FROM {t}").fetchone()["n"] == 0, t
+def test_accounts_cannot_be_deleted(me):
+    assert me.delete("/api/account").status_code in (404, 405)
+    assert me.get("/api/state").status_code == 200
 
 
 # ---------- الوجبات والأهداف ----------

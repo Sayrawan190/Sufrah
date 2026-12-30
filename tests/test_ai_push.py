@@ -8,12 +8,12 @@ from server import ai, db, push
 from server.config import TZ
 
 GOOD = {"calories": 500, "protein_g": 40, "fat_g": 10, "carb_g": 60}
-JPG = b"\xff\xd8\xff" + b"0" * 50
 
 
 @pytest.fixture
-def grok(monkeypatch):
-    """يرد بدل xAI. sent فيها الرسائل اللي أرسلناها."""
+def grok(me, monkeypatch):
+    """يرد بدل xAI لمستخدم الذكاء مفتوح له. sent فيها الرسائل اللي أرسلناها."""
+    db_run("UPDATE users SET ai_on = true")
     box = {"reply": "", "sent": []}
 
     def call(model, messages, *a, **k):
@@ -32,7 +32,7 @@ def ask(c, text="رز ودجاج"):
 def test_chat_meal_and_question(me, grok):
     grok["reply"] = {"reply": "تمام", "meal": {"title": "رز ودجاج", **GOOD, "items": [{"name": "رز", "grams": 200, "cal": 260}]}}
     j = ask(me).json()
-    assert j["meal"]["cal"] == 500 and j["meal"]["items"][0]["grams"] == 200 and j["left"]["text"] == 4
+    assert j["meal"]["cal"] == 500 and j["meal"]["items"][0]["grams"] == 200 and j["left"] == 4
     grok["reply"] = {"reply": "كل تونة", "meal": None}
     assert ask(me).json()["meal"] is None
 
@@ -52,7 +52,7 @@ def test_failure_returns_the_attempt(me, grok, reply):
             ask(me)
     else:
         assert ask(me).status_code == 502
-    assert me.get("/api/state").json()["ai"]["text"] == 5
+    assert me.get("/api/state").json()["ai"] == 5
 
 
 def test_call_errors_and_digits(monkeypatch):
@@ -75,15 +75,50 @@ def test_fill(me, grok):
     assert "s" not in me.post("/api/ai/fill", json={"text": "كبسة"}).json()
 
 
-def test_label(me, grok):
-    post = lambda data: me.post("/api/ai/label", content=data)
-    grok["reply"] = {"product": "جرانولا", "basis": "serving", "serving_g": 45, **GOOD}
-    j = post(JPG).json()
-    assert j["name"] == "جرانولا" and j["basis"] == "serv" and j["s"] == 45 and j["left"]["photo"] == 2
-    assert post(b"GIF89a").status_code == 422
-    assert post(JPG + b"0" * (6 * 1024 * 1024)).status_code == 413
-    grok["reply"] = {**GOOD, "calories": 2000}  # ما تتطابق مع الماكروز
-    assert post(JPG).status_code == 502
+def test_ai_is_locked_until_the_admin_opens_it(me, grok):
+    with db.tx() as c:
+        c.execute("UPDATE users SET ai_on = false")
+    assert me.get("/api/state").json()["aiOn"] is False
+    assert ask(me).status_code == me.post("/api/ai/fill", json={"text": "موز"}).status_code == 403
+    assert grok["sent"] == []
+
+
+def test_limit_is_per_user(me, grok):
+    grok["reply"] = {"reply": "x", "meal": None}
+    limit = lambda n: db_run("UPDATE users SET ai_limit = %s", n)
+    limit(0); assert ask(me).status_code == 429
+    limit(1); assert ask(me).json()["left"] == 0 and ask(me).status_code == 429
+    limit(3); assert ask(me).json()["left"] == 1
+    limit(1); assert me.get("/api/state").json()["ai"] == 0
+
+
+def db_run(sql, *args):
+    with db.tx() as c:
+        c.execute(sql, args)
+
+
+def test_cost_is_saved_even_when_the_reply_is_useless(me, monkeypatch):
+    db_run("UPDATE users SET ai_on = true")
+
+    class R:
+        status_code, text = 200, ""
+        body = {"choices": [{"message": {"content": '{"reply": "تمام", "meal": null}'}}],
+                "usage": {"prompt_tokens": 600, "completion_tokens": 40, "cost_in_usd_ticks": 1_400_000}}
+        def json(self): return self.body
+    r = R()
+    monkeypatch.setattr(ai.requests, "post", lambda *a, **k: r)
+    assert ask(me).status_code == 200
+    r.body = {**R.body, "choices": [{"message": {"content": "كلام"}}]}
+    assert ask(me).status_code == 502
+    r.body = {"choices": R.body["choices"]}  # بدون usage
+    assert ask(me).status_code == 200
+    r.status_code = 500  # ما انحسب علينا
+    assert ask(me).status_code == 502
+    with db.tx() as c:
+        rows = c.execute("SELECT kind, tokens_in, tokens_out, cost_ticks FROM ai_calls ORDER BY id").fetchall()
+    assert [x["cost_ticks"] for x in rows] == [1_400_000, 1_400_000, None]
+    assert rows[0]["kind"] == "chat" and rows[0]["tokens_in"] == 600 and rows[0]["tokens_out"] == 40
+    assert me.get("/api/state").json()["ai"] == 3
 
 
 def test_month_report(me, grok):

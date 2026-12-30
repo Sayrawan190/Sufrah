@@ -2,7 +2,7 @@ import { addDays, tot } from './util.js';
 
 /** D: بيانات المستخدم كما رجعت من السيرفر. ui: حالة الشاشة فقط. */
 export let D = null;
-export const ui = { r: 'today', f: {}, er: {}, chat: [], step: 0, tab: 'week', lib: 'meals', page: 14, auth: 'login' };
+export const ui = { r: 'today', f: {}, er: {}, chat: [], step: 0, tab: 'week', lib: 'meals', page: 14 };
 export const setD = (d) => { D = d; };
 
 export class ApiError extends Error {

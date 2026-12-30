@@ -13,9 +13,9 @@ TZ = ZoneInfo("Asia/Riyadh")
 
 DATABASE_URL = os.getenv("DATABASE_URL", "")
 XAI_API_KEY = os.getenv("XAI_API_KEY", "")
-SIGNUP_CODE = os.getenv("SIGNUP_CODE", "").strip()
+GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
+SITE_URL = os.getenv("SITE_URL", "http://localhost:8000").strip().rstrip("/")
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "").strip()
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "0") == "1"
 PUSH_CONTACT = os.getenv("PUSH_CONTACT", "mailto:admin@example.com")
-
-# نفس حدود البوت اليومية
-AI_LIMITS = {"text": 5, "photo": 3}
